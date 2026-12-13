@@ -1,0 +1,582 @@
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createRoot } from 'react-dom/client';
+import { BookOpen, ChevronLeft, ChevronRight, CircleHelp, FolderOpen, Plus, Search, Star, Volume2, X } from 'lucide-react';
+import './styles.css';
+
+type Status = 'untested' | 'progress' | 'mastered';
+type Card = { id: string; german: string; english: string; starred: boolean; status: Status };
+type FlashcardSet = { id: string; name: string; cards: Card[] };
+type WordProgress = { status: Status; choiceCorrect: boolean; choiceIncorrect: boolean; typeCorrect: boolean; typeIncorrect: boolean };
+type SetProgress = { choiceDone: string[]; typeDone: string[]; completed: boolean };
+type JQuizUser = { id: string; name: string; wordProgress: Record<string, Record<string, WordProgress>>; setProgress: Record<string, SetProgress> };
+type Screen = 'library' | 'quiz';
+
+const seedText = `das Plakat_poster
+unterbrechen_to interrupt, to interject
+der Werbespot_commercial
+anregen_to prompt; to stimulate; to encourage
+das Konzumverhalten_consumer behaviour
+die Werbung_advertising, advertisement
+die Werbepause_ad break, commercial break
+das Kaufen_buying, purchasing
+der Einfluss_influence, impact
+die Agentur_agency, bureau
+anpassen_to adapt, to adjust, to fit in
+anzeigen_to indicate, to display
+subtil_subtle, delicate
+die Internetwerbung_internet advertisement, online advertisement
+das Scrollen_scrolling
+der Slogan_slogan
+die Datenanalyse_data analysis
+wirksam_effective, efficient
+individuell_individual, distinct
+der Werbespruch_slogan (not Slogan)
+sinnvoll_useful, meaningful, sensible
+durchaus_quite, certainly
+schon_already, yet
+kabellose Kopfhörer_wireless headphones
+gerade_just, exactly, right now
+einprägsam_catchy, memorable
+ständig_constantly, constant
+die Mundpropaganda_word of mouth
+unbewusst_unconscious, unknowingly
+die Wiederholungseffekt_repetition effect
+umschalten_to change channels
+sich unterschieden_to differ, to be different
+im Allgemeinen_in general`;
+
+function parseLines(text: string): Card[] {
+  return text.split(/\r?\n/).map(line => line.trim()).filter(Boolean).map((line, index) => {
+    const [german, english, ...rest] = line.split('_');
+    return { id: `${Date.now()}-${index}-${Math.random().toString(36).slice(2)}`, german: german?.trim() || rest.join('_').trim(), english: english?.trim() || '', starred: false, status: 'untested' as Status };
+  }).filter(card => card.german && card.english);
+}
+
+function App() {
+  const [sets, setSets] = useState<FlashcardSet[]>(() => {
+    try {
+      const savedSets = localStorage.getItem('jquiz-sets');
+      if (savedSets) return JSON.parse(savedSets);
+      const savedCards = localStorage.getItem('jquiz-cards');
+      const cards = savedCards ? JSON.parse(savedCards) : parseLines(seedText);
+      return [{ id: `set-${Date.now()}`, name: 'EF 9 U1L4', cards: cards.slice(0, 100) }];
+    } catch {
+      return [{ id: `set-${Date.now()}`, name: 'EF 9 U1L4', cards: parseLines(seedText).slice(0, 100) }];
+    }
+  });
+  const [activeSetId, setActiveSetId] = useState(() => sets[0]?.id || '');
+  const [screen, setScreen] = useState<Screen>('library');
+  const [subsetOnly, setSubsetOnly] = useState(false);
+  const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState<'all' | Status>('all');
+  const [modal, setModal] = useState<'manual' | 'import' | 'users' | null>(null);
+  const [manualText, setManualText] = useState('');
+  const [setName, setSetName] = useState('Untitled set');
+  const [pendingImportText, setPendingImportText] = useState('');
+  const [importLimitNotice, setImportLimitNotice] = useState('');
+  const [users, setUsers] = useState<JQuizUser[]>(() => {
+    try {
+      const saved = localStorage.getItem('jquiz-users');
+      return saved ? JSON.parse(saved) : [];
+    } catch { return []; }
+  });
+  const [activeUserId, setActiveUserId] = useState(() => localStorage.getItem('jquiz-active-user') || '');
+  const [newUserName, setNewUserName] = useState('');
+
+  const activeSet = sets.find(set => set.id === activeSetId) || sets[0];
+  const activeUser = users.find(user => user.id === activeUserId) || users[0];
+  const cards = (activeSet?.cards || []).map(card => {
+    const word = activeUser?.wordProgress[activeSet?.id || '']?.[card.id];
+    return word ? { ...card, status: word.status } : { ...card, status: 'untested' as Status };
+  });
+  const setProgress = activeUser?.setProgress[activeSet?.id || ''] || { choiceDone: [], typeDone: [], completed: false };
+  const wordProgress = activeUser?.wordProgress[activeSet?.id || ''] || {};
+
+  useEffect(() => localStorage.setItem('jquiz-sets', JSON.stringify(sets)), [sets]);
+  useEffect(() => localStorage.setItem('jquiz-users', JSON.stringify(users)), [users]);
+  useEffect(() => { if (activeUserId) localStorage.setItem('jquiz-active-user', activeUserId); }, [activeUserId]);
+
+  useEffect(() => {
+    if (!activeSetId && sets.length) setActiveSetId(sets[0].id);
+  }, [sets, activeSetId]);
+
+  useEffect(() => {
+    if (!users.length) setModal('users');
+    else if (!users.some(user => user.id === activeUserId)) setActiveUserId(users[0].id);
+  }, [users, activeUserId]);
+
+  function updateActiveCards(updater: (cards: Card[]) => Card[]) {
+    setSets(existing => existing.map(set => set.id === activeSet?.id ? { ...set, cards: updater(set.cards) } : set));
+  }
+
+  function updateCardStatus(cardId: string, status: Status) {
+    if (!activeUser) return;
+    setUsers(existing => existing.map(user => {
+      if (user.id !== activeUser.id) return user;
+      const setWords = user.wordProgress[activeSet.id] || {};
+      const previous = setWords[cardId] || { status: 'untested' as Status, choiceCorrect: false, choiceIncorrect: false, typeCorrect: false, typeIncorrect: false };
+      const safeStatus: Status = status === 'mastered'
+        ? (previous.choiceCorrect && previous.typeCorrect && !previous.choiceIncorrect && !previous.typeIncorrect ? 'mastered' : 'progress')
+        : status;
+      return { ...user, wordProgress: { ...user.wordProgress, [activeSet.id]: { ...setWords, [cardId]: { ...previous, status: safeStatus } } } };
+    }));
+  }
+
+  function recordAnswer(cardId: string, mode: 'choice' | 'type', correct: boolean) {
+    if (!activeUser || !activeSet) return;
+    setUsers(existing => existing.map(user => {
+      if (user.id !== activeUser.id) return user;
+      const setWords = user.wordProgress[activeSet.id] || {};
+      const previous = setWords[cardId] || { status: 'untested' as Status, choiceCorrect: false, choiceIncorrect: false, typeCorrect: false, typeIncorrect: false };
+      const updated: WordProgress = {
+        ...previous,
+        choiceCorrect: previous.choiceCorrect || (mode === 'choice' && correct),
+        choiceIncorrect: previous.choiceIncorrect || (mode === 'choice' && !correct),
+        typeCorrect: previous.typeCorrect || (mode === 'type' && correct),
+        typeIncorrect: previous.typeIncorrect || (mode === 'type' && !correct),
+      };
+      updated.status = updated.choiceCorrect && updated.typeCorrect && !updated.choiceIncorrect && !updated.typeIncorrect
+        ? 'mastered'
+        : (updated.choiceCorrect || updated.typeCorrect || updated.choiceIncorrect || updated.typeIncorrect ? 'progress' : 'untested');
+
+      const previousSet = user.setProgress[activeSet.id] || { choiceDone: [], typeDone: [], completed: false };
+      const choiceDone = mode === 'choice' && correct ? [...new Set([...previousSet.choiceDone, cardId])] : previousSet.choiceDone;
+      const typeDone = mode === 'type' && correct ? [...new Set([...previousSet.typeDone, cardId])] : previousSet.typeDone;
+      const completed = activeSet.cards.length > 0 && activeSet.cards.every(card => choiceDone.includes(card.id) && typeDone.includes(card.id));
+
+      return {
+        ...user,
+        wordProgress: { ...user.wordProgress, [activeSet.id]: { ...setWords, [cardId]: updated } },
+        setProgress: { ...user.setProgress, [activeSet.id]: { choiceDone, typeDone, completed } },
+      };
+    }));
+  }
+
+  function createSet(text: string, name: string) {
+    const parsed = parseLines(text);
+    if (!parsed.length) return;
+    const trimmed = parsed.slice(0, 100);
+    const newSet: FlashcardSet = {
+      id: `set-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+      name: name.trim() || 'Untitled set',
+      cards: trimmed,
+    };
+    setSets(existing => [...existing, newSet]);
+    setActiveSetId(newSet.id);
+    setSubsetOnly(false);
+    setStatusFilter('all');
+    setModal(null);
+    setManualText('');
+    setPendingImportText('');
+    setImportLimitNotice(parsed.length > 100 ? `Only the first 100 cards were added. This set has reached the 100-card limit.` : '');
+  }
+
+  function handleFile(file?: File) {
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const text = String(reader.result || '');
+      const imported = parseLines(text);
+      if (!imported.length) return;
+      setPendingImportText(text);
+      setSetName(file.name.replace(/\.txt$/i, '') || 'Untitled set');
+      setImportLimitNotice(imported.length > 100 ? `This file contains ${imported.length} cards. JQuiz sets can contain up to 100 cards.` : '');
+    };
+    reader.readAsText(file);
+  }
+
+  function deleteActiveSet() {
+    if (sets.length <= 1) return;
+    const remaining = sets.filter(set => set.id !== activeSet?.id);
+    setSets(remaining);
+    setActiveSetId(remaining[0].id);
+  }
+
+  function createUser() {
+    if (!newUserName.trim()) return;
+    const id = `user-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    const newUser: JQuizUser = { id, name: newUserName.trim(), wordProgress: {}, setProgress: {} };
+    setUsers(existing => [...existing, newUser]);
+    setActiveUserId(id);
+    setNewUserName('');
+    setModal(null);
+  }
+
+  function deleteActiveUser() {
+    if (!activeUser) return;
+    const remaining = users.filter(user => user.id !== activeUser.id);
+    setUsers(remaining);
+    setActiveUserId(remaining[0]?.id || '');
+    if (!remaining.length) setModal('users');
+  }
+
+  function resetSetLearningStatus() {
+    if (!activeUser || !activeSet) return;
+    setUsers(existing => existing.map(user => user.id === activeUser.id
+      ? { ...user, setProgress: { ...user.setProgress, [activeSet.id]: { choiceDone: [], typeDone: [], completed: false } } }
+      : user));
+  }
+
+  function resetWordStatuses() {
+    if (!activeUser || !activeSet) return;
+    setUsers(existing => existing.map(user => user.id === activeUser.id
+      ? {
+          ...user,
+          wordProgress: { ...user.wordProgress, [activeSet.id]: {} },
+          setProgress: { ...user.setProgress, [activeSet.id]: { choiceDone: [], typeDone: [], completed: false } },
+        }
+      : user));
+  }
+
+  const activeUserInitials = activeUser?.name.split(' ').map(n => n.charAt(0).toUpperCase()).join('') || '+';
+  const starredCount = cards.filter(c => c.starred).length;
+
+  const filteredCards = useMemo(() => cards.filter(card => {
+    const matchesSearch = `${card.german} ${card.english}`.toLowerCase().includes(search.toLowerCase());
+    const matchesStatus = statusFilter === 'all' || card.status === statusFilter;
+    return matchesSearch && matchesStatus;
+  }), [cards, search, statusFilter]);
+
+  const counts = useMemo(() => ({
+    untested: cards.filter(card => card.status === 'untested').length,
+    progress: cards.filter(card => card.status === 'progress').length,
+    mastered: cards.filter(card => card.status === 'mastered').length,
+  }), [cards]);
+
+  return <div className="app-shell">
+    <aside className="sidebar">
+      <button className="brand" onClick={() => setScreen('library')} aria-label="JQuiz home">
+        <span className="brand-mark">J</span><span>JQuiz</span>
+      </button>
+      <button className="user-button" onClick={() => setModal('users')}>
+        <span className="user-avatar">{activeUser?.name?.charAt(0).toUpperCase() || '+'}</span>
+        <span>{activeUser?.name || 'Select user'}</span>
+      </button>
+      <nav>
+        <button className={screen === 'library' ? 'nav-item active' : 'nav-item'} onClick={() => setScreen('library')}><BookOpen size={18}/> Library</button>
+        <button className={screen === 'quiz' ? 'nav-item active' : 'nav-item'} onClick={() => setScreen('quiz')}><CircleHelp size={18}/> Study</button>
+      </nav>
+      <div className="sidebar-bottom">
+        <div className="progress-ring" style={{ '--progress': `${cards.length ? counts.mastered / cards.length * 360 : 0}deg` } as React.CSSProperties}><strong>{cards.length ? Math.round(counts.mastered / cards.length * 100) : 0}%</strong></div>
+        <span>Overall mastery</span>
+      </div>
+    </aside>
+
+    {screen === 'library' && <main className="main-content">
+      <header className="page-header">
+        <div><p className="eyebrow">German • English</p><h1>Flashcard Library</h1></div>
+        <div className="header-actions">
+          <button className="btn secondary" onClick={() => { setSetName('Untitled set'); setModal('import'); setPendingImportText(''); setImportLimitNotice(''); }}><FolderOpen size={17}/> Import file</button>
+          <button className="btn primary" onClick={() => { setSetName('Untitled set'); setModal('manual'); }}><Plus size={18}/> Add set</button>
+        </div>
+      </header>
+
+      <section className="set-selector">
+        <div className="set-tabs" role="list" aria-label="Flashcard sets">
+          {sets.map(set => <button key={set.id} className={set.id === activeSet?.id ? 'set-tab active' : 'set-tab'} onClick={() => { setActiveSetId(set.id); setSubsetOnly(false); setSearch(''); setStatusFilter('all'); }}>
+            <strong>{set.name}</strong><span>{set.cards.length} / 100 cards</span>
+          </button>)}
+        </div>
+        {sets.length > 1 && <button className="delete-set-button" onClick={deleteActiveSet}>Delete set</button>}
+      </section>
+
+      <section className="set-progress-panel">
+        <div>
+          <strong>{setProgress.completed ? 'Set complete!' : 'Set in progress'}</strong>
+          <span>{setProgress.choiceDone.length} / {cards.length} choice • {setProgress.typeDone.length} / {cards.length} text</span>
+        </div>
+        {setProgress.completed && <span className="complete-badge">Complete</span>}
+        <div className="reset-actions">
+          <button onClick={resetSetLearningStatus}>Reset set learning</button>
+          <button onClick={resetWordStatuses}>Reset word statuses</button>
+        </div>
+      </section>
+
+      <section className="stats-grid">
+        <button className="stat-card untested" onClick={() => setStatusFilter(statusFilter === 'untested' ? 'all' : 'untested')}><span>Untested</span><strong>{counts.untested}</strong></button>
+        <button className="stat-card progress" onClick={() => setStatusFilter(statusFilter === 'progress' ? 'all' : 'progress')}><span>In progress</span><strong>{counts.progress}</strong></button>
+        <button className="stat-card mastered" onClick={() => setStatusFilter(statusFilter === 'mastered' ? 'all' : 'mastered')}><span>Mastered</span><strong>{counts.mastered}</strong></button>
+        <button className="stat-card starred" onClick={() => setSubsetOnly(!subsetOnly)}><span><Star size={14} fill="currentColor"/> Starred subset</span><strong>{starredCount}</strong></button>
+      </section>
+
+      <section className="library-panel">
+        <div className="toolbar">
+          <label className="search-box"><Search size={17}/><input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search cards..."/></label>
+          <div className="study-toggle">
+            <button className={!subsetOnly ? 'selected' : ''} onClick={() => setSubsetOnly(false)}>Whole list</button>
+            <button className={subsetOnly ? 'selected' : ''} onClick={() => setSubsetOnly(true)} disabled={!starredCount}>Starred <span>{starredCount}</span></button>
+          </div>
+          <button className="btn study-button" disabled={subsetOnly ? !starredCount : !cards.length} onClick={() => setScreen('quiz')}>Start study <ChevronRight size={17}/></button>
+        </div>
+
+        <div className="table-head"><span>German</span><span>English</span><span>Status</span><span></span></div>
+        <div className="card-list">
+          {filteredCards.filter(card => !subsetOnly || card.starred).map(card => <div className="card-row" key={card.id}>
+            <button className={card.starred ? 'star-button starred' : 'star-button'} onClick={() => setSets(sets.map(s => s.id === activeSetId ? { ...s, cards: s.cards.map(c => c.id === card.id ? {...c, starred: !c.starred} : c) } : s))} aria-label="Toggle starred"><Star size={18} fill={card.starred ? 'currentColor' : 'none'}/></button>
+            <strong>{card.german}</strong><span>{card.english}</span>
+            <select value={card.status} onChange={e => updateCardStatus(card.id, e.target.value as Status)} className={`status-select ${card.status}`}>
+              <option value="untested">Untested</option><option value="progress">In progress</option><option value="mastered">Mastered</option>
+            </select>
+          </div>)}
+          {!filteredCards.length && <div className="empty-state">No flashcards match this view.</div>}
+        </div>
+      </section>
+    </main>}
+
+    {screen === 'quiz' && <Quiz cards={subsetOnly ? cards.filter(c => c.starred) : cards} setProgress={setProgress} wordProgress={wordProgress} onBack={() => setScreen('library')} onUpdate={recordAnswer}/>}
+
+    {modal && (
+      <div className="modal-backdrop" onMouseDown={e => { if (e.target === e.currentTarget) setModal(null); }}>
+        <div className="modal">
+          <button className="close-button" onClick={() => setModal(null)}><X size={20}/></button>
+          {modal === 'users' ? (
+            <>
+              <p className="eyebrow">Your profile</p>
+              <h2>Choose a user</h2>
+              <div className="user-list">
+                {users.map(user => <button key={user.id} className={user.id === activeUser?.id ? 'user-row active' : 'user-row'} onClick={() => { setActiveUserId(user.id); setModal(null); }}>
+                  <span className="user-avatar">{user.name.charAt(0).toUpperCase()}</span><strong>{user.name}</strong>
+                </button>)}
+              </div>
+              <label className="field-label" htmlFor="new-user">Create a new user</label>
+              <div className="new-user-row"><input id="new-user" className="name-input" value={newUserName} onChange={e => setNewUserName(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') createUser(); }} placeholder="Username" maxLength={40}/><button className="btn primary" disabled={!newUserName.trim()} onClick={createUser}>Create</button></div>
+              {activeUser && users.length > 0 && <button className="delete-user-button" onClick={deleteActiveUser}>Delete {activeUser.name}</button>}
+            </>
+          ) : modal === 'manual' ? (
+            <>
+              <p className="eyebrow">Create flashcards</p>
+              <h2>Add a flashcard set</h2>
+              <label className="field-label" htmlFor="set-name">Set name</label>
+              <input id="set-name" className="name-input" value={setName} onChange={e => setSetName(e.target.value)} placeholder="Untitled set" maxLength={80}/>
+              <p className="modal-help">Enter one card per line: <b>German_word_English word</b>. Maximum 100 cards.</p>
+              <textarea value={manualText} onChange={e => setManualText(e.target.value)} placeholder={'das Haus_house\ngehen_to go; to walk'} maxLength={12000}/>
+              {parseLines(manualText).length > 100 && <p className="import-notice">Only the first 100 valid cards will be added.</p>}
+              <button className="btn primary full" disabled={!manualText.trim() || !parseLines(manualText).length} onClick={() => createSet(manualText, setName)}>Add to library</button>
+            </>
+          ) : (
+            <>
+              <p className="eyebrow">Load a list</p>
+              <h2>Import a text file</h2>
+              <label className="drop-zone"><FolderOpen size={28}/><strong>Choose a .txt file</strong><span>Cards should use German_English format</span><input type="file" accept=".txt,text/plain" onChange={e => handleFile(e.target.files?.[0])}/></label>
+              {pendingImportText && (
+                <div className="import-preview">
+                  <label className="field-label" htmlFor="import-name">Set name</label>
+                  <input id="import-name" className="name-input" value={setName} onChange={e => setSetName(e.target.value)} placeholder="Flashcard set name" maxLength={80}/>
+                  <p>Ready to import <strong>{Math.min(parseLines(pendingImportText).length, 100)}</strong> cards.</p>
+                  <button className="btn primary full" onClick={() => createSet(pendingImportText, setName)}>Confirm import</button>
+                </div>
+              )}
+              {importLimitNotice && <p className="import-notice">{importLimitNotice}</p>}
+            </>
+          )}
+        </div>
+      </div>
+    )}
+  </div>;
+}
+
+function Quiz({ cards, setProgress, wordProgress, onBack, onUpdate }: { cards: Card[]; setProgress: SetProgress; wordProgress: Record<string, WordProgress>; onBack: () => void; onUpdate: (cardId: string, mode: 'choice' | 'type', correct: boolean) => void }) {
+  const [direction, setDirection] = useState<'de-en' | 'en-de'>('de-en');
+  const [task, setTask] = useState<{ cardId: string; mode: 'choice' | 'type' } | null>(null);
+  const [answer, setAnswer] = useState('');
+  const [selectedChoice, setSelectedChoice] = useState('');
+  const [revealed, setRevealed] = useState(false);
+  const [feedback, setFeedback] = useState<'correct' | 'incorrect' | null>(null);
+  const [batchCompleted, setBatchCompleted] = useState(0);
+  const [paused, setPaused] = useState(false);
+  const [completedSet, setCompletedSet] = useState(false);
+  const retryQueueRef = useRef<{ cardId: string; mode: 'choice' | 'type'; delay: number }[]>([]);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  function answerAlternatives(text: string) {
+    return text.split(/[,;]/).map(value => value.trim()).filter(Boolean).map(value => value.replace(/\s*\([^)]*\)\s*/g, '').trim()).filter(Boolean);
+  }
+  function normalize(text: string) {
+    return text.toLowerCase().trim().replace(/\([^)]*\)/g, '').replace(/[.!?,;]/g, '').replace(/^(to|der|die|das)\s+/i, '').replace(/\s+/g, ' ').trim();
+  }
+  function isCorrect(input: string, target: string) {
+    const normalizedInput = normalize(input);
+    return answerAlternatives(target).some(value => normalize(value) === normalizedInput);
+  }
+  function speak(text: string, lang: 'de-DE' | 'en-US') {
+    if (!('speechSynthesis' in window)) return;
+    window.speechSynthesis.cancel();
+    const utterance = new SpeechSynthesisUtterance(text);
+    utterance.lang = lang;
+    const voices = window.speechSynthesis.getVoices();
+    utterance.voice = voices.find(v => v.lang.startsWith(lang.slice(0, 2))) || null;
+    window.speechSynthesis.speak(utterance);
+  }
+
+  const card = cards.find(candidate => candidate.id === task?.cardId) || cards[0];
+
+  function chooseRandomTask(excludeCardId?: string) {
+    retryQueueRef.current.forEach(item => { item.delay = Math.max(0, item.delay - 1); });
+
+    const dueRetry = retryQueueRef.current.find(item => item.delay <= 0);
+    if (dueRetry) {
+      const stillUnfinished = dueRetry.mode === 'choice'
+        ? !setProgress.choiceDone.includes(dueRetry.cardId)
+        : !setProgress.typeDone.includes(dueRetry.cardId);
+      retryQueueRef.current = retryQueueRef.current.filter(item => item !== dueRetry);
+      if (stillUnfinished) { setTask({ cardId: dueRetry.cardId, mode: dueRetry.mode }); return; }
+    }
+
+    const unfinished: { cardId: string; mode: 'choice' | 'type' }[] = [];
+    cards.forEach(candidate => {
+      if (candidate.id !== excludeCardId) {
+        if (!setProgress.choiceDone.includes(candidate.id)) unfinished.push({ cardId: candidate.id, mode: 'choice' });
+        if (!setProgress.typeDone.includes(candidate.id)) unfinished.push({ cardId: candidate.id, mode: 'type' });
+      }
+    });
+
+    if (!unfinished.length) {
+      const anyUnfinished = cards.some(candidate =>
+        !setProgress.choiceDone.includes(candidate.id) || !setProgress.typeDone.includes(candidate.id));
+      if (!anyUnfinished) setCompletedSet(true);
+      return;
+    }
+    setTask(unfinished[Math.floor(Math.random() * unfinished.length)]);
+  }
+
+  useEffect(() => { if (!task && cards.length) chooseRandomTask(); }, []);
+
+  useEffect(() => {
+    setAnswer(''); setSelectedChoice(''); setRevealed(false); setFeedback(null);
+  }, [task?.cardId, task?.mode, direction]);
+
+  useLayoutEffect(() => {
+    if (task?.mode === 'type' && !revealed) inputRef.current?.focus();
+  }, [task?.cardId, task?.mode, direction, revealed]);
+
+  useEffect(() => {
+    if (!card) return;
+    const question = direction === 'de-en' ? card.german : card.english;
+    speak(question, direction === 'de-en' ? 'de-DE' : 'en-US');
+  }, [card?.id, direction]);
+
+  useEffect(() => { if (setProgress.completed) setCompletedSet(true); }, [setProgress.completed]);
+
+  if (!cards.length) return <main className="main-content quiz-content"><button className="back-button" onClick={onBack}><ChevronLeft size={18}/> Back to library</button><div className="empty-state large">No cards in this study set. Star some cards or switch to the whole list.</div></main>;
+
+  const question = direction === 'de-en' ? card.german : card.english;
+  const answerText = direction === 'de-en' ? card.english : card.german;
+  const questionLang: 'de-DE' | 'en-US' = direction === 'de-en' ? 'de-DE' : 'en-US';
+  const targetForChoices = direction === 'de-en' ? card.english : card.german;
+  const correctChoices = answerAlternatives(targetForChoices);
+  const history = wordProgress[card.id];
+  const wasWrong = task?.mode === 'choice' ? history?.choiceIncorrect : history?.typeIncorrect;
+  const choicesSource = cards.map(candidate => `${candidate.id}\u0000${candidate.german}\u0000${candidate.english}`).join('\u0001');
+
+  const choices = useMemo(() => {
+    const pool = cards.filter(candidate => candidate.id !== card.id).flatMap(candidate => answerAlternatives(direction === 'de-en' ? candidate.english : candidate.german));
+    const uniquePool = [...new Set(pool)].filter(choice => !correctChoices.some(correct => normalize(correct) === normalize(choice)));
+    const distractors = uniquePool.sort(() => Math.random() - 0.5).slice(0, 3);
+    const correct = correctChoices[Math.floor(Math.random() * correctChoices.length)] || targetForChoices;
+    return [...distractors, correct].sort(() => Math.random() - 0.5).slice(0, 4);
+  }, [card.id, task?.mode, direction, choicesSource]);
+
+  function reveal(choice?: string) {
+    if (!card || !task) return;
+    const submitted = choice ?? answer;
+    const target = direction === 'de-en' ? card.english : card.german;
+    const correct = isCorrect(submitted, target);
+    setAnswer(choice ?? answer);
+    setSelectedChoice(choice ?? submitted);
+    setRevealed(true);
+    setFeedback(correct ? 'correct' : 'incorrect');
+    onUpdate(card.id, task.mode, correct);
+    if (!correct) {
+      const alreadyQueued = retryQueueRef.current.some(item => item.cardId === card.id && item.mode === task.mode);
+      if (!alreadyQueued) retryQueueRef.current.push({ cardId: card.id, mode: task.mode, delay: 3 });
+    }
+    speak(target, direction === 'de-en' ? 'en-US' : 'de-DE');
+  }
+
+  function nextCard() {
+    if (!card || !task) return;
+    const completed = batchCompleted + 1;
+    setBatchCompleted(completed);
+    if (completed >= Math.min(7, cards.length)) { setPaused(true); return; }
+    chooseRandomTask(card.id);
+  }
+
+  function continueLearning() {
+    setBatchCompleted(0);
+    setPaused(false);
+    chooseRandomTask();
+  }
+
+  function insertGermanCharacter(character: string) {
+    const start = inputRef.current?.selectionStart ?? answer.length;
+    const end = inputRef.current?.selectionEnd ?? start;
+    const updated = `${answer.slice(0, start)}${character}${answer.slice(end)}`;
+    setAnswer(updated);
+    requestAnimationFrame(() => { inputRef.current?.focus(); inputRef.current?.setSelectionRange(start + 1, start + 1); });
+  }
+
+  const batchSize = Math.min(7, cards.length);
+  const progress = (batchCompleted / batchSize) * 100;
+
+  useEffect(() => {
+    function handleLearnKey(event: KeyboardEvent) {
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        if (paused) { continueLearning(); return; }
+        if (revealed) nextCard();
+        else if (task?.mode === 'type' && answer.trim()) reveal();
+        return;
+      }
+      if (!revealed && task?.mode === 'choice' && /^[1-4]$/.test(event.key)) {
+        const choice = choices[Number(event.key) - 1];
+        if (choice) reveal(choice);
+      }
+    }
+    window.addEventListener('keydown', handleLearnKey);
+    return () => window.removeEventListener('keydown', handleLearnKey);
+  }, [paused, revealed, task?.mode, answer, choices]);
+
+  if (completedSet || setProgress.completed) return <main className="main-content quiz-content">
+    <header className="quiz-header"><button className="back-button" onClick={onBack}><ChevronLeft size={18}/> Library</button></header>
+    <section className="pause-card"><p className="eyebrow">Set complete</p><h1>Well done!</h1><p>You have correctly completed both multichoice and text entry for every card in this set.</p><button className="btn primary" onClick={onBack}>Return to library</button></section>
+  </main>;
+
+  if (paused) return <main className="main-content quiz-content">
+    <header className="quiz-header"><button className="back-button" onClick={onBack}><ChevronLeft size={18}/> Library</button></header>
+    <section className="pause-card"><p className="eyebrow">Learning break</p><h1>{batchSize}-card sequence complete</h1><p>Would you like to continue learning or stop for now?</p><div className="pause-actions"><button className="btn secondary" onClick={onBack}>Stop</button><button className="btn primary" onClick={continueLearning}>Continue <ChevronRight size={18}/></button></div></section>
+  </main>;
+
+  return <main className="main-content quiz-content">
+    <header className="quiz-header"><button className="back-button" onClick={onBack}><X size={18}/> Stop</button>
+      <div className="direction-toggle"><button className={direction === 'de-en' ? 'selected' : ''} onClick={() => setDirection('de-en')}>German → English</button><button className={direction === 'en-de' ? 'selected' : ''} onClick={() => setDirection('en-de')}>English → German</button></div>
+      <span className="card-counter">{batchCompleted + 1} / {batchSize}</span>
+    </header>
+    <div className="quiz-progress"><span style={{ width: `${progress}%` }} className="progress-bar"/><span className="progress-text">{batchCompleted} of {batchSize} cards completed</span></div>
+    <section className="quiz-card">
+      <div className="question-label">Translate this word {wasWrong && <span className="retest-badge">Retest</span>}</div>
+      <div className="question-row"><h1>{question}</h1><button className="sound-button" onClick={() => speak(question, questionLang)}><Volume2 size={22}/></button></div>
+
+      {task?.mode === 'choice' ? <div className="choice-grid">
+        {choices.map((choice, choiceIndex) => {
+          const choiceCorrect = isCorrect(choice, targetForChoices);
+          const choiceClass = revealed ? (choiceCorrect ? 'correct-choice' : selectedChoice === choice ? 'incorrect-choice' : '') : '';
+          return <button key={`${choice}-${choiceIndex}`} className={`answer-choice ${choiceClass}`} disabled={revealed} onClick={() => reveal(choice)}><span>{choiceIndex + 1}</span>{choice}</button>;
+        })}
+      </div> : <>
+        <label className="answer-label" htmlFor="answer">Your answer</label>
+        <input key={`${task?.cardId}-${task?.mode}-${direction}`} autoFocus ref={inputRef} id="answer" className={revealed ? `answer-input ${feedback}` : 'answer-input'} value={answer} disabled={revealed} onChange={e => setAnswer(e.target.value)} placeholder="Type the translation..."/>
+        {direction === 'en-de' && <div className="german-keyboard" aria-label="German character keyboard">{['ä','ö','ü','ß','Ä','Ö','Ü','ẞ'].map(character => <button key={character} type="button" onClick={() => insertGermanCharacter(character)}>{character}</button>)}</div>}
+        {!revealed && <button className="btn primary type-check" onClick={() => reveal()} disabled={!answer.trim()}>Check answer</button>}
+      </>}
+
+      {revealed && <div className={`answer-feedback ${feedback}`}><div><span>{feedback === 'correct' ? '✓ Correct' : 'Not quite — this word will return later'}</span><strong>{answerText}</strong></div><button className="sound-button" onClick={() => speak(answerText, direction === 'de-en' ? 'en-US' : 'de-DE')}><Volume2 size={22}/></button></div>}
+      {revealed && <div className="quiz-actions single"><button className="btn primary check-button" onClick={nextCard}>Continue <ChevronRight size={18}/></button></div>}
+    </section>
+  </main>;
+}
+
+const rootElement = document.getElementById('root');
+if (rootElement) {
+  const root = createRoot(rootElement);
+  root.render(<App />);
+}

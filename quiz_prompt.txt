@@ -1,0 +1,26 @@
+I would like to build a webapp that tests flashcards of german and english.
+I would like to be able to either manually enter a flashcard list or load up a file.
+I have an example file 'EF 9 U1L4.txt'
+In this file the german and english words are separated by a _
+Within either the english or german words there might be more than one word separated by a comma or semicolon.  When quizzing the user can choose either word and be correct.
+The app should maintain a library of sets of flashcards.
+
+The app should keep track of words that have been untested, in progress, or mastered.
+The user should be able to select a subset of words in the list by starring them or unstarring them.  They then should be able to toggle between learning the whole list or the subset.
+The app should access a free text to speech service online to read out both the question and the answer, once an answer is provided.
+The app should be called JQuiz.
+
+
+Update the app so that the library maintains sets of flashcards that might have between 1 and 100 flashcards.  For importing the app should prompt for a name of the flaschard set but as a default use the filename.
+
+Update the app so that when there are words separated by commas or semicolons in the answer, any word is correct.
+Set the learn mode so that it runs through a sequence of 7 cards and then pauses to check whether you want to continue or stop.
+The learn mode should have dual functionality.  First it will give the option of 4 answers using other answers from the current flashcard set, second it requires the user to enter the word.  Where the word is a german answer allow user to select characters that are in the german alphabet but not on a regular english keyboard.
+
+Modify the app so that users of the app have a username.  No password is needed.  You can select a user, create a new user or delete a user.  Under the username the status of each word (untested, mastered, in progress) is saved so the user can return to the app where they left off.  As well as the status of the words, there is a status of the set for each user.  A set is complete when the user has correctly answered the multichoice and the text entry for each word.  Let user know when the set is complete.  However the individual status of the words is different.  A word is only mastered if the word has no history of an incorrect answer for either multichoice or text entry.  There are buttons available to reset the set learning status and also reset the status of all the words in the set.  
+
+Modify the app so that in the learn mode words are randomly selected and tested for either multichoice or text entry until they have been answered correctly.  The question word should have the text and the word read out.  Any word being tested that was previously wrong is labelled retest when tested.
+
+Modify the learning mode so that when a question is answered incorrectly it is not immediately retested but will reappear later.  Also once a question has been answered the user can advance to the next question by either clicking on the continue button or pressing the enter key.  Also allow users to answer multichoice questions either by clicking on the choice or selecting the number of the choice.
+
+There is a bug when a multichoice question is asked where after the user answers the choices move around.  Fix this to ensure that the choices are in the same position before and after answering.  Have a button that allows users during the learning session to stop.  For text entry questions allow users to enter text without having to click on the entry box first.
