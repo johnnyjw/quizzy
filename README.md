@@ -7,7 +7,7 @@ JQuiz is a browser-based German–English flashcard app built with React, TypeSc
 - Create flashcard sets manually or import a `.txt` file (up to 100 cards per set).
 - Search cards, star vocabulary, and filter by learning status.
 - Study the full set or only starred cards, in either German-to-English or English-to-German direction.
-- Practice with multiple-choice and text-entry questions. Incorrect answers return later for another attempt.
+- Practice with multiple-choice and text-entry questions. A word's text-entry question is unlocked only after its multiple-choice answer is correct, and both question types for the same word are kept in separate study sequences of up to seven questions. Incorrect or blank answers return later for another attempt.
 - Hear questions and answers using the browser's speech synthesis.
 - Track set and word progress with separate learner profiles.
 - Continue studying in seven-question sequences or stop and return to the library.

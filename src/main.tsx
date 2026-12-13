@@ -386,6 +386,7 @@ function Quiz({ cards, setProgress, wordProgress, onBack, onUpdate }: { cards: C
   const [paused, setPaused] = useState(false);
   const [completedSet, setCompletedSet] = useState(false);
   const retryQueueRef = useRef<{ cardId: string; mode: 'choice' | 'type'; delay: number }[]>([]);
+  const choiceAskedThisBatchRef = useRef(new Set<string>());
   const inputRef = useRef<HTMLInputElement>(null);
 
   function answerAlternatives(text: string) {
@@ -410,23 +411,28 @@ function Quiz({ cards, setProgress, wordProgress, onBack, onUpdate }: { cards: C
 
   const card = cards.find(candidate => candidate.id === task?.cardId) || cards[0];
 
-  function chooseRandomTask(excludeCardId?: string) {
+  function chooseRandomTask(excludeCardId?: string): boolean {
     retryQueueRef.current.forEach(item => { item.delay = Math.max(0, item.delay - 1); });
 
     const dueRetry = retryQueueRef.current.find(item => item.delay <= 0);
     if (dueRetry) {
       const stillUnfinished = dueRetry.mode === 'choice'
         ? !setProgress.choiceDone.includes(dueRetry.cardId)
-        : !setProgress.typeDone.includes(dueRetry.cardId);
+        : setProgress.choiceDone.includes(dueRetry.cardId) &&
+          !setProgress.typeDone.includes(dueRetry.cardId) &&
+          !choiceAskedThisBatchRef.current.has(dueRetry.cardId);
       retryQueueRef.current = retryQueueRef.current.filter(item => item !== dueRetry);
-      if (stillUnfinished) { setTask({ cardId: dueRetry.cardId, mode: dueRetry.mode }); return; }
+      if (stillUnfinished) { setTask({ cardId: dueRetry.cardId, mode: dueRetry.mode }); return true; }
     }
 
     const unfinished: { cardId: string; mode: 'choice' | 'type' }[] = [];
     cards.forEach(candidate => {
       if (candidate.id !== excludeCardId) {
-        if (!setProgress.choiceDone.includes(candidate.id)) unfinished.push({ cardId: candidate.id, mode: 'choice' });
-        if (!setProgress.typeDone.includes(candidate.id)) unfinished.push({ cardId: candidate.id, mode: 'type' });
+        const choiceDone = setProgress.choiceDone.includes(candidate.id);
+        if (!choiceDone) unfinished.push({ cardId: candidate.id, mode: 'choice' });
+        else if (!setProgress.typeDone.includes(candidate.id) && !choiceAskedThisBatchRef.current.has(candidate.id)) {
+          unfinished.push({ cardId: candidate.id, mode: 'type' });
+        }
       }
     });
 
@@ -434,15 +440,23 @@ function Quiz({ cards, setProgress, wordProgress, onBack, onUpdate }: { cards: C
       const anyUnfinished = cards.some(candidate =>
         !setProgress.choiceDone.includes(candidate.id) || !setProgress.typeDone.includes(candidate.id));
       if (!anyUnfinished) setCompletedSet(true);
-      return;
+      return false;
     }
     setTask(unfinished[Math.floor(Math.random() * unfinished.length)]);
+    return true;
   }
 
   useEffect(() => { if (!task && cards.length) chooseRandomTask(); }, []);
 
+  function clearAnswerState() {
+    setAnswer('');
+    setSelectedChoice('');
+    setRevealed(false);
+    setFeedback(null);
+  }
+
   useEffect(() => {
-    setAnswer(''); setSelectedChoice(''); setRevealed(false); setFeedback(null);
+    clearAnswerState();
   }, [task?.cardId, task?.mode, direction]);
 
   useLayoutEffect(() => {
@@ -481,6 +495,7 @@ function Quiz({ cards, setProgress, wordProgress, onBack, onUpdate }: { cards: C
     const submitted = choice ?? answer;
     const target = direction === 'de-en' ? card.english : card.german;
     const correct = isCorrect(submitted, target);
+    if (task.mode === 'choice') choiceAskedThisBatchRef.current.add(card.id);
     setAnswer(choice ?? answer);
     setSelectedChoice(choice ?? submitted);
     setRevealed(true);
@@ -498,12 +513,15 @@ function Quiz({ cards, setProgress, wordProgress, onBack, onUpdate }: { cards: C
     const completed = batchCompleted + 1;
     setBatchCompleted(completed);
     if (completed >= Math.min(7, cards.length)) { setPaused(true); return; }
-    chooseRandomTask(card.id);
+    clearAnswerState();
+    if (!chooseRandomTask(card.id)) setPaused(true);
   }
 
   function continueLearning() {
     setBatchCompleted(0);
     setPaused(false);
+    clearAnswerState();
+    choiceAskedThisBatchRef.current.clear();
     chooseRandomTask();
   }
 
@@ -524,7 +542,7 @@ function Quiz({ cards, setProgress, wordProgress, onBack, onUpdate }: { cards: C
         event.preventDefault();
         if (paused) { continueLearning(); return; }
         if (revealed) nextCard();
-        else if (task?.mode === 'type' && answer.trim()) reveal();
+        else if (task?.mode === 'type') reveal();
         return;
       }
       if (!revealed && task?.mode === 'choice' && /^[1-4]$/.test(event.key)) {
@@ -566,7 +584,7 @@ function Quiz({ cards, setProgress, wordProgress, onBack, onUpdate }: { cards: C
         <label className="answer-label" htmlFor="answer">Your answer</label>
         <input key={`${task?.cardId}-${task?.mode}-${direction}`} autoFocus ref={inputRef} id="answer" className={revealed ? `answer-input ${feedback}` : 'answer-input'} value={answer} disabled={revealed} onChange={e => setAnswer(e.target.value)} placeholder="Type the translation..."/>
         {direction === 'en-de' && <div className="german-keyboard" aria-label="German character keyboard">{['ä','ö','ü','ß','Ä','Ö','Ü','ẞ'].map(character => <button key={character} type="button" onClick={() => insertGermanCharacter(character)}>{character}</button>)}</div>}
-        {!revealed && <button className="btn primary type-check" onClick={() => reveal()} disabled={!answer.trim()}>Check answer</button>}
+        {!revealed && <button className="btn primary type-check" onClick={() => reveal()}>Check answer</button>}
       </>}
 
       {revealed && <div className={`answer-feedback ${feedback}`}><div><span>{feedback === 'correct' ? '✓ Correct' : 'Not quite — this word will return later'}</span><strong>{answerText}</strong></div><button className="sound-button" onClick={() => speak(answerText, direction === 'de-en' ? 'en-US' : 'de-DE')}><Volume2 size={22}/></button></div>}

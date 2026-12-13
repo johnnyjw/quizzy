@@ -24,3 +24,8 @@ Modify the app so that in the learn mode words are randomly selected and tested 
 Modify the learning mode so that when a question is answered incorrectly it is not immediately retested but will reappear later.  Also once a question has been answered the user can advance to the next question by either clicking on the continue button or pressing the enter key.  Also allow users to answer multichoice questions either by clicking on the choice or selecting the number of the choice.
 
 There is a bug when a multichoice question is asked where after the user answers the choices move around.  Fix this to ensure that the choices are in the same position before and after answering.  Have a button that allows users during the learning session to stop.  For text entry questions allow users to enter text without having to click on the entry box first.
+
+Allow pressing enter or clicking 'check answer' without an answer  - register this as an incorrect answer
+Modify the learning algorithm in the following way: For each word in the set test with the multichoice question first.  Only test with text entry after the multichoice question has been answered correctly.  Don't test the free text question for the same word in the same 7-question set.
+
+Allow manual editing of flashcard sets: adding, removing cards as well as modifying cards.
