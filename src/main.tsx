@@ -69,8 +69,9 @@ function App() {
   const [subsetOnly, setSubsetOnly] = useState(false);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | Status>('all');
-  const [modal, setModal] = useState<'manual' | 'import' | 'users' | null>(null);
+  const [modal, setModal] = useState<'manual' | 'import' | 'users' | 'edit' | null>(null);
   const [manualText, setManualText] = useState('');
+  const [editingCards, setEditingCards] = useState<Card[]>([]);
   const [setName, setSetName] = useState('Untitled set');
   const [pendingImportText, setPendingImportText] = useState('');
   const [importLimitNotice, setImportLimitNotice] = useState('');
@@ -169,6 +170,70 @@ function App() {
     setManualText('');
     setPendingImportText('');
     setImportLimitNotice(parsed.length > 100 ? `Only the first 100 cards were added. This set has reached the 100-card limit.` : '');
+  }
+
+  function openCardEditor() {
+    if (!activeSet) return;
+    setEditingCards(activeSet.cards.map(card => ({ ...card })));
+    setModal('edit');
+  }
+
+  function addEditedCard() {
+    if (editingCards.length >= 100) return;
+    setEditingCards(existing => [...existing, {
+      id: `card-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+      german: '',
+      english: '',
+      starred: false,
+      status: 'untested',
+    }]);
+  }
+
+  function updateEditedCard(cardId: string, field: 'german' | 'english', value: string) {
+    setEditingCards(existing => existing.map(card => card.id === cardId ? { ...card, [field]: value } : card));
+  }
+
+  function removeEditedCard(cardId: string) {
+    setEditingCards(existing => existing.filter(card => card.id !== cardId));
+  }
+
+  function saveEditedCards() {
+    if (!activeSet || editingCards.some(card => !card.german.trim() || !card.english.trim())) return;
+
+    const setId = activeSet.id;
+    const originalCards = activeSet.cards;
+    const changedIds = new Set(editingCards.filter(card => {
+      const original = originalCards.find(existing => existing.id === card.id);
+      return original && (original.german !== card.german.trim() || original.english !== card.english.trim());
+    }).map(card => card.id));
+    const updatedCards = editingCards.map(card => ({
+      ...card,
+      german: card.german.trim(),
+      english: card.english.trim(),
+      status: changedIds.has(card.id) ? 'untested' as Status : card.status,
+    }));
+    const retainedIds = new Set(updatedCards.map(card => card.id));
+
+    setSets(existing => existing.map(set => set.id === setId ? { ...set, cards: updatedCards } : set));
+    setUsers(existing => existing.map(user => {
+      const setWords = { ...(user.wordProgress[setId] || {}) };
+      Object.keys(setWords).forEach(cardId => {
+        if (!retainedIds.has(cardId) || changedIds.has(cardId)) delete setWords[cardId];
+      });
+
+      const previousProgress = user.setProgress[setId] || { choiceDone: [], typeDone: [], completed: false };
+      const choiceDone = previousProgress.choiceDone.filter(cardId => retainedIds.has(cardId) && !changedIds.has(cardId));
+      const typeDone = previousProgress.typeDone.filter(cardId => retainedIds.has(cardId) && !changedIds.has(cardId));
+      const completed = updatedCards.length > 0 && updatedCards.every(card =>
+        choiceDone.includes(card.id) && typeDone.includes(card.id));
+
+      return {
+        ...user,
+        wordProgress: { ...user.wordProgress, [setId]: setWords },
+        setProgress: { ...user.setProgress, [setId]: { choiceDone, typeDone, completed } },
+      };
+    }));
+    setModal(null);
   }
 
   function handleFile(file?: File) {
@@ -277,6 +342,7 @@ function App() {
             <strong>{set.name}</strong><span>{set.cards.length} / 100 cards</span>
           </button>)}
         </div>
+        <button className="edit-set-button" onClick={openCardEditor}>Edit cards</button>
         {sets.length > 1 && <button className="delete-set-button" onClick={deleteActiveSet}>Delete set</button>}
       </section>
 
@@ -327,7 +393,7 @@ function App() {
 
     {modal && (
       <div className="modal-backdrop" onMouseDown={e => { if (e.target === e.currentTarget) setModal(null); }}>
-        <div className="modal">
+        <div className={modal === 'edit' ? 'modal card-editor-modal' : 'modal'}>
           <button className="close-button" onClick={() => setModal(null)}><X size={20}/></button>
           {modal === 'users' ? (
             <>
@@ -341,6 +407,29 @@ function App() {
               <label className="field-label" htmlFor="new-user">Create a new user</label>
               <div className="new-user-row"><input id="new-user" className="name-input" value={newUserName} onChange={e => setNewUserName(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') createUser(); }} placeholder="Username" maxLength={40}/><button className="btn primary" disabled={!newUserName.trim()} onClick={createUser}>Create</button></div>
               {activeUser && users.length > 0 && <button className="delete-user-button" onClick={deleteActiveUser}>Delete {activeUser.name}</button>}
+            </>
+          ) : modal === 'edit' ? (
+            <>
+              <p className="eyebrow">Manage flashcards</p>
+              <h2>Edit cards</h2>
+              <p className="modal-help">Edit terms, add new cards, or remove cards. Changing a term resets its learning progress.</p>
+              <div className="card-editor-toolbar">
+                <button className="btn secondary" onClick={addEditedCard} disabled={editingCards.length >= 100}><Plus size={16}/> Add card</button>
+                <span>{editingCards.length} / 100 cards</span>
+              </div>
+              <div className="card-editor-columns"><span>German</span><span>English</span><span></span></div>
+              <div className="card-editor-list">
+                {editingCards.map((card, index) => <div className="card-editor-row" key={card.id}>
+                  <input aria-label={`German word for card ${index + 1}`} value={card.german} onChange={e => updateEditedCard(card.id, 'german', e.target.value)} placeholder="German"/>
+                  <input aria-label={`English translation for card ${index + 1}`} value={card.english} onChange={e => updateEditedCard(card.id, 'english', e.target.value)} placeholder="English"/>
+                  <button className="remove-card-button" onClick={() => removeEditedCard(card.id)} aria-label={`Remove card ${index + 1}`}><X size={17}/></button>
+                </div>)}
+                {!editingCards.length && <p className="card-editor-empty">No cards in this set. Add a card or save to leave the set empty.</p>}
+              </div>
+              <div className="card-editor-footer">
+                <button className="btn secondary" onClick={() => setModal(null)}>Cancel</button>
+                <button className="btn primary" onClick={saveEditedCards} disabled={editingCards.some(card => !card.german.trim() || !card.english.trim())}>Save changes</button>
+              </div>
             </>
           ) : modal === 'manual' ? (
             <>

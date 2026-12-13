@@ -58,7 +58,22 @@ h1, h2 { font-family: 'Manrope'; margin: 0; }
 .set-tab strong { max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #363a33; }
 .set-tab span { margin-top: 2px; font-size: 11px; }
 .set-tab.active { border-color: #9ebd60; background: #f4f8ea; box-shadow: inset 0 -3px 0 #b7d476; }
+.edit-set-button { height: 54px; border: 1px solid #e1e3da; border-radius: 10px; background: #fff; color: #40443d; padding: 0 12px; font-size: 12px; font-weight: 700; white-space: nowrap; }
 .delete-set-button { height: 54px; border: 1px solid #e5dfd7; border-radius: 10px; background: #fff; color: #9a6848; padding: 0 12px; font-size: 12px; font-weight: 700; }
+.card-editor-modal { width: min(820px, calc(100vw - 32px)); max-height: calc(100vh - 40px); display: flex; flex-direction: column; }
+.card-editor-modal h2 { flex: 0 0 auto; }
+.card-editor-modal .modal-help { flex: 0 0 auto; }
+.card-editor-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; color: #858b7d; font-size: 12px; }
+.card-editor-toolbar .btn { flex: 0 0 auto; }
+.card-editor-columns, .card-editor-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 40px; align-items: center; gap: 8px; }
+.card-editor-columns { margin: 14px 0 7px; color: #969b90; text-transform: uppercase; letter-spacing: .08em; font-size: 10px; font-weight: 800; }
+.card-editor-list { max-height: 48vh; min-height: 50px; overflow-y: auto; margin: 0 0 16px; padding-right: 4px; }
+.card-editor-row { margin-bottom: 8px; }
+.card-editor-row input { width: 100%; min-width: 0; height: 42px; border: 1px solid #dcdfd4; border-radius: 8px; padding: 0 10px; outline: none; }
+.card-editor-row input:focus { border-color: #98ac67; box-shadow: 0 0 0 3px #eef3df; }
+.remove-card-button { width: 38px; height: 38px; border: 1px solid #eadfd5; border-radius: 8px; background: #fffaf7; color: #9a6848; display: grid; place-items: center; }
+.card-editor-empty { color: #858b7d; text-align: center; padding: 18px 8px; }
+.card-editor-footer { display: flex; justify-content: flex-end; gap: 8px; border-top: 1px solid #ecece6; padding-top: 14px; }
 .field-label { display: block; color: #777c72; font-size: 12px; font-weight: 800; margin: 14px 0 7px; }
 .name-input { width: 100%; height: 44px; border: 1px solid #dcdfd4; border-radius: 9px; padding: 0 12px; outline: none; margin-bottom: 4px; }
 .name-input:focus { border-color: #98ac67; box-shadow: 0 0 0 3px #eef3df; }
