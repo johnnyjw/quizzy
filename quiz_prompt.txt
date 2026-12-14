@@ -29,3 +29,5 @@ Allow pressing enter or clicking 'check answer' without an answer  - register th
 Modify the learning algorithm in the following way: For each word in the set test with the multichoice question first.  Only test with text entry after the multichoice question has been answered correctly.  Don't test the free text question for the same word in the same 7-question set.
 
 Allow manual editing of flashcard sets: adding, removing cards as well as modifying cards.
+
+On the study page make English->German first and for each user and set remember which translation (english to german or german to english) was used last and return to that.  Also in the learn mode, once a question has been answered move onto the next card in 3 seconds.

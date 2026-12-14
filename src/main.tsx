@@ -8,7 +8,8 @@ type Card = { id: string; german: string; english: string; starred: boolean; sta
 type FlashcardSet = { id: string; name: string; cards: Card[] };
 type WordProgress = { status: Status; choiceCorrect: boolean; choiceIncorrect: boolean; typeCorrect: boolean; typeIncorrect: boolean };
 type SetProgress = { choiceDone: string[]; typeDone: string[]; completed: boolean };
-type JQuizUser = { id: string; name: string; wordProgress: Record<string, Record<string, WordProgress>>; setProgress: Record<string, SetProgress> };
+type Direction = 'de-en' | 'en-de';
+type JQuizUser = { id: string; name: string; lastDirection?: Direction; wordProgress: Record<string, Record<string, WordProgress>>; setProgress: Record<string, SetProgress> };
 type Screen = 'library' | 'quiz';
 
 const seedText = `das Plakat_poster
@@ -389,7 +390,10 @@ function App() {
       </section>
     </main>}
 
-    {screen === 'quiz' && <Quiz cards={subsetOnly ? cards.filter(c => c.starred) : cards} setProgress={setProgress} wordProgress={wordProgress} onBack={() => setScreen('library')} onUpdate={recordAnswer}/>}
+    {screen === 'quiz' && <Quiz cards={subsetOnly ? cards.filter(c => c.starred) : cards} setProgress={setProgress} wordProgress={wordProgress} direction={activeUser?.lastDirection || 'en-de'} onDirectionChange={direction => {
+      if (!activeUser) return;
+      setUsers(existing => existing.map(user => user.id === activeUser.id ? { ...user, lastDirection: direction } : user));
+    }} onBack={() => setScreen('library')} onUpdate={recordAnswer}/>}
 
     {modal && (
       <div className="modal-backdrop" onMouseDown={e => { if (e.target === e.currentTarget) setModal(null); }}>
@@ -464,8 +468,7 @@ function App() {
   </div>;
 }
 
-function Quiz({ cards, setProgress, wordProgress, onBack, onUpdate }: { cards: Card[]; setProgress: SetProgress; wordProgress: Record<string, WordProgress>; onBack: () => void; onUpdate: (cardId: string, mode: 'choice' | 'type', correct: boolean) => void }) {
-  const [direction, setDirection] = useState<'de-en' | 'en-de'>('de-en');
+function Quiz({ cards, setProgress, wordProgress, direction, onDirectionChange, onBack, onUpdate }: { cards: Card[]; setProgress: SetProgress; wordProgress: Record<string, WordProgress>; direction: Direction; onDirectionChange: (direction: Direction) => void; onBack: () => void; onUpdate: (cardId: string, mode: 'choice' | 'type', correct: boolean) => void }) {
   const [task, setTask] = useState<{ cardId: string; mode: 'choice' | 'type' } | null>(null);
   const [answer, setAnswer] = useState('');
   const [selectedChoice, setSelectedChoice] = useState('');
@@ -477,6 +480,8 @@ function Quiz({ cards, setProgress, wordProgress, onBack, onUpdate }: { cards: C
   const retryQueueRef = useRef<{ cardId: string; mode: 'choice' | 'type'; delay: number }[]>([]);
   const choiceAskedThisBatchRef = useRef(new Set<string>());
   const inputRef = useRef<HTMLInputElement>(null);
+  const autoAdvanceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const nextCardRef = useRef<() => void>(() => {});
 
   function answerAlternatives(text: string) {
     return text.split(/[,;]/).map(value => value.trim()).filter(Boolean).map(value => value.replace(/\s*\([^)]*\)\s*/g, '').trim()).filter(Boolean);
@@ -595,16 +600,25 @@ function Quiz({ cards, setProgress, wordProgress, onBack, onUpdate }: { cards: C
       if (!alreadyQueued) retryQueueRef.current.push({ cardId: card.id, mode: task.mode, delay: 3 });
     }
     speak(target, direction === 'de-en' ? 'en-US' : 'de-DE');
+    autoAdvanceTimerRef.current = setTimeout(() => {
+      autoAdvanceTimerRef.current = null;
+      nextCardRef.current();
+    }, 3000);
   }
 
   function nextCard() {
     if (!card || !task) return;
+    if (autoAdvanceTimerRef.current) {
+      clearTimeout(autoAdvanceTimerRef.current);
+      autoAdvanceTimerRef.current = null;
+    }
     const completed = batchCompleted + 1;
     setBatchCompleted(completed);
     if (completed >= Math.min(7, cards.length)) { setPaused(true); return; }
     clearAnswerState();
     if (!chooseRandomTask(card.id)) setPaused(true);
   }
+  nextCardRef.current = nextCard;
 
   function continueLearning() {
     setBatchCompleted(0);
@@ -613,6 +627,18 @@ function Quiz({ cards, setProgress, wordProgress, onBack, onUpdate }: { cards: C
     choiceAskedThisBatchRef.current.clear();
     chooseRandomTask();
   }
+
+  function changeDirection(nextDirection: Direction) {
+    if (autoAdvanceTimerRef.current) {
+      clearTimeout(autoAdvanceTimerRef.current);
+      autoAdvanceTimerRef.current = null;
+    }
+    onDirectionChange(nextDirection);
+  }
+
+  useEffect(() => () => {
+    if (autoAdvanceTimerRef.current) clearTimeout(autoAdvanceTimerRef.current);
+  }, []);
 
   function insertGermanCharacter(character: string) {
     const start = inputRef.current?.selectionStart ?? answer.length;
@@ -655,7 +681,7 @@ function Quiz({ cards, setProgress, wordProgress, onBack, onUpdate }: { cards: C
 
   return <main className="main-content quiz-content">
     <header className="quiz-header"><button className="back-button" onClick={onBack}><X size={18}/> Stop</button>
-      <div className="direction-toggle"><button className={direction === 'de-en' ? 'selected' : ''} onClick={() => setDirection('de-en')}>German → English</button><button className={direction === 'en-de' ? 'selected' : ''} onClick={() => setDirection('en-de')}>English → German</button></div>
+      <div className="direction-toggle"><button className={direction === 'en-de' ? 'selected' : ''} onClick={() => changeDirection('en-de')}>English → German</button><button className={direction === 'de-en' ? 'selected' : ''} onClick={() => changeDirection('de-en')}>German → English</button></div>
       <span className="card-counter">{batchCompleted + 1} / {batchSize}</span>
     </header>
     <div className="quiz-progress"><span style={{ width: `${progress}%` }} className="progress-bar"/><span className="progress-text">{batchCompleted} of {batchSize} cards completed</span></div>
