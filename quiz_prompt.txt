@@ -31,3 +31,6 @@ Modify the learning algorithm in the following way: For each word in the set tes
 Allow manual editing of flashcard sets: adding, removing cards as well as modifying cards.
 
 On the study page make English->German first and for each user and set remember which translation (english to german or german to english) was used last and return to that.  Also in the learn mode, once a question has been answered move onto the next card in 3 seconds.
+
+Modify the code in the following way:
+Free text answers need to be exactly right.  This includes correct capitals and lower case, and articles such as der die and das.  However still retain the distinction that different test words can be present separated by commas and semicolons and only one word is required as an answer.  Also retain the convention that anything within a bracket is also not required.

@@ -484,10 +484,14 @@ function Quiz({ cards, setProgress, wordProgress, direction, onDirectionChange, 
   const nextCardRef = useRef<() => void>(() => {});
 
   function answerAlternatives(text: string) {
-    return text.split(/[,;]/).map(value => value.trim()).filter(Boolean).map(value => value.replace(/\s*\([^)]*\)\s*/g, '').trim()).filter(Boolean);
+    const withoutOptionalText = text
+      .replace(/\s*(?:\([^()]*\)|\[[^\[\]]*\]|\{[^{}]*\})\s*/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    return withoutOptionalText.split(/[,;]/).map(value => value.trim()).filter(Boolean);
   }
   function normalize(text: string) {
-    return text.toLowerCase().trim().replace(/\([^)]*\)/g, '').replace(/[.!?,;]/g, '').replace(/^(to|der|die|das)\s+/i, '').replace(/\s+/g, ' ').trim();
+    return text.trim().replace(/\s+/g, ' ');
   }
   function isCorrect(input: string, target: string) {
     const normalizedInput = normalize(input);

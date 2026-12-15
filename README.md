@@ -34,6 +34,8 @@ das Haus_house
 gehen_to go; to walk
 ```
 
+For text-entry answers, capitalization and articles must match exactly. Commas and semicolons provide alternative answers, and only one alternative is required. Text enclosed in parentheses, square brackets, or curly brackets is optional.
+
 Use the same format in a plain-text `.txt` file when importing. Each set can contain up to 100 valid cards.
 
 ## Build and preview
