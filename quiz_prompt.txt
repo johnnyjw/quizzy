@@ -34,3 +34,5 @@ On the study page make English->German first and for each user and set remember 
 
 Modify the code in the following way:
 Free text answers need to be exactly right.  This includes correct capitals and lower case, and articles such as der die and das.  However still retain the distinction that different test words can be present separated by commas and semicolons and only one word is required as an answer.  Also retain the convention that anything within a bracket is also not required.
+
+support german:english and new zealand maori:english

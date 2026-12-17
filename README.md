@@ -1,12 +1,12 @@
 # JQuiz
 
-JQuiz is a browser-based German–English flashcard app built with React, TypeScript, and Vite. It includes a sample vocabulary set and lets learners create and study their own sets.
+JQuiz is a browser-based flashcard app built with React, TypeScript, and Vite. It supports German–English and New Zealand Māori (Te Reo Māori)–English sets. Each set can use either language pair, and learners can create and study their own sets.
 
 ## Features
 
 - Create flashcard sets manually or import a `.txt` file (up to 100 cards per set). Edit existing cards, add new cards, or remove cards from a set.
 - Search cards, star vocabulary, and filter by learning status.
-- Study the full set or only starred cards, in either German-to-English or English-to-German direction.
+- Study the full set or only starred cards, in either direction for the set's language pair.
 - Practice with multiple-choice and text-entry questions. A word's text-entry question is unlocked only after its multiple-choice answer is correct, and both question types for the same word are kept in separate study sequences of up to seven questions. Incorrect or blank answers return later for another attempt.
 - Hear questions and answers using the browser's speech synthesis.
 - Track set and word progress with separate learner profiles.
@@ -27,16 +27,24 @@ Open the local URL printed by Vite in your terminal.
 
 ## Add or import cards
 
-Enter one card per line, with the German word and English translation separated by an underscore:
+Choose the language pair when creating or importing a set. Enter one card per line, with the word in the set's first language and its English translation separated by an underscore:
 
 ```text
 das Haus_house
 gehen_to go; to walk
 ```
 
+For a Te Reo Māori–English set, for example:
+
+```text
+āhua_appearance; form
+aroha_love; compassion
+```
+
 For text-entry answers, capitalization and articles must match exactly. Commas and semicolons provide alternative answers, and only one alternative is required. Text enclosed in parentheses, square brackets, or curly brackets is optional.
 
 Use the same format in a plain-text `.txt` file when importing. Each set can contain up to 100 valid cards.
+The study screen includes the language-specific macron characters needed to enter Māori (ā, ē, ī, ō, ū).
 
 ## Build and preview
 

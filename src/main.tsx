@@ -4,13 +4,71 @@ import { BookOpen, ChevronLeft, ChevronRight, CircleHelp, FolderOpen, Plus, Sear
 import './styles.css';
 
 type Status = 'untested' | 'progress' | 'mastered';
-type Card = { id: string; german: string; english: string; starred: boolean; status: Status };
-type FlashcardSet = { id: string; name: string; cards: Card[] };
+type LanguageCode = 'de' | 'mi';
+type Card = { id: string; first: string; english: string; starred: boolean; status: Status };
+type FlashcardSet = { id: string; name: string; firstLanguage: LanguageCode; cards: Card[] };
 type WordProgress = { status: Status; choiceCorrect: boolean; choiceIncorrect: boolean; typeCorrect: boolean; typeIncorrect: boolean };
 type SetProgress = { choiceDone: string[]; typeDone: string[]; completed: boolean };
 type Direction = 'de-en' | 'en-de';
 type JQuizUser = { id: string; name: string; lastDirection?: Direction; wordProgress: Record<string, Record<string, WordProgress>>; setProgress: Record<string, SetProgress> };
 type Screen = 'library' | 'quiz';
+
+const languageNames: Record<LanguageCode, string> = { de: 'German', mi: 'Te Reo Māori' };
+const languageCharacters: Record<LanguageCode, string[]> = {
+  de: ['ä', 'ö', 'ü', 'ß', 'Ä', 'Ö', 'Ü', 'ẞ'],
+  mi: ['ā', 'ē', 'ī', 'ō', 'ū', 'Ā', 'Ē', 'Ī', 'Ō', 'Ū'],
+};
+
+function migrateCard(value: unknown): Card | null {
+  if (!value || typeof value !== 'object') return null;
+  const stored = value as Record<string, unknown>;
+  const first = typeof stored.first === 'string' ? stored.first : stored.german;
+  if (typeof first !== 'string' || typeof stored.english !== 'string') return null;
+  return {
+    id: typeof stored.id === 'string' ? stored.id : `card-${Math.random().toString(36).slice(2)}`,
+    first,
+    english: stored.english,
+    starred: stored.starred === true,
+    status: stored.status === 'progress' || stored.status === 'mastered' ? stored.status : 'untested',
+  };
+}
+
+function restoreSets(): FlashcardSet[] {
+  try {
+    const savedSets = localStorage.getItem('jquiz-sets');
+    if (savedSets) {
+      const parsed: unknown = JSON.parse(savedSets);
+      if (Array.isArray(parsed)) {
+        const restored = parsed.flatMap((value): FlashcardSet[] => {
+          if (!value || typeof value !== 'object') return [];
+          const stored = value as Record<string, unknown>;
+          const cards = Array.isArray(stored.cards) ? stored.cards.flatMap(card => {
+            const migrated = migrateCard(card);
+            return migrated ? [migrated] : [];
+          }) : [];
+          if (typeof stored.id !== 'string' || typeof stored.name !== 'string') return [];
+          return [{
+            id: stored.id,
+            name: stored.name,
+            firstLanguage: stored.firstLanguage === 'mi' ? 'mi' : 'de',
+            cards,
+          }];
+        });
+        if (restored.length) return restored;
+      }
+    }
+
+    const savedCards = localStorage.getItem('jquiz-cards');
+    const parsedCards: unknown = savedCards ? JSON.parse(savedCards) : null;
+    const cards = Array.isArray(parsedCards) ? parsedCards.flatMap(card => {
+      const migrated = migrateCard(card);
+      return migrated ? [migrated] : [];
+    }) : parseLines(seedText);
+    return [{ id: `set-${Date.now()}`, name: 'EF 9 U1L4', firstLanguage: 'de', cards: cards.slice(0, 100) }];
+  } catch {
+    return [{ id: `set-${Date.now()}`, name: 'EF 9 U1L4', firstLanguage: 'de', cards: parseLines(seedText).slice(0, 100) }];
+  }
+}
 
 const seedText = `das Plakat_poster
 unterbrechen_to interrupt, to interject
@@ -48,23 +106,13 @@ im Allgemeinen_in general`;
 
 function parseLines(text: string): Card[] {
   return text.split(/\r?\n/).map(line => line.trim()).filter(Boolean).map((line, index) => {
-    const [german, english, ...rest] = line.split('_');
-    return { id: `${Date.now()}-${index}-${Math.random().toString(36).slice(2)}`, german: german?.trim() || rest.join('_').trim(), english: english?.trim() || '', starred: false, status: 'untested' as Status };
-  }).filter(card => card.german && card.english);
+    const [first, english, ...rest] = line.split('_');
+    return { id: `${Date.now()}-${index}-${Math.random().toString(36).slice(2)}`, first: first?.trim() || rest.join('_').trim(), english: english?.trim() || '', starred: false, status: 'untested' as Status };
+  }).filter(card => card.first && card.english);
 }
 
 function App() {
-  const [sets, setSets] = useState<FlashcardSet[]>(() => {
-    try {
-      const savedSets = localStorage.getItem('jquiz-sets');
-      if (savedSets) return JSON.parse(savedSets);
-      const savedCards = localStorage.getItem('jquiz-cards');
-      const cards = savedCards ? JSON.parse(savedCards) : parseLines(seedText);
-      return [{ id: `set-${Date.now()}`, name: 'EF 9 U1L4', cards: cards.slice(0, 100) }];
-    } catch {
-      return [{ id: `set-${Date.now()}`, name: 'EF 9 U1L4', cards: parseLines(seedText).slice(0, 100) }];
-    }
-  });
+  const [sets, setSets] = useState<FlashcardSet[]>(restoreSets);
   const [activeSetId, setActiveSetId] = useState(() => sets[0]?.id || '');
   const [screen, setScreen] = useState<Screen>('library');
   const [subsetOnly, setSubsetOnly] = useState(false);
@@ -74,6 +122,7 @@ function App() {
   const [manualText, setManualText] = useState('');
   const [editingCards, setEditingCards] = useState<Card[]>([]);
   const [setName, setSetName] = useState('Untitled set');
+  const [newSetLanguage, setNewSetLanguage] = useState<LanguageCode>('de');
   const [pendingImportText, setPendingImportText] = useState('');
   const [importLimitNotice, setImportLimitNotice] = useState('');
   const [users, setUsers] = useState<JQuizUser[]>(() => {
@@ -154,13 +203,14 @@ function App() {
     }));
   }
 
-  function createSet(text: string, name: string) {
+  function createSet(text: string, name: string, firstLanguage: LanguageCode) {
     const parsed = parseLines(text);
     if (!parsed.length) return;
     const trimmed = parsed.slice(0, 100);
     const newSet: FlashcardSet = {
       id: `set-${Date.now()}-${Math.random().toString(36).slice(2)}`,
       name: name.trim() || 'Untitled set',
+      firstLanguage,
       cards: trimmed,
     };
     setSets(existing => [...existing, newSet]);
@@ -183,14 +233,14 @@ function App() {
     if (editingCards.length >= 100) return;
     setEditingCards(existing => [...existing, {
       id: `card-${Date.now()}-${Math.random().toString(36).slice(2)}`,
-      german: '',
+      first: '',
       english: '',
       starred: false,
       status: 'untested',
     }]);
   }
 
-  function updateEditedCard(cardId: string, field: 'german' | 'english', value: string) {
+  function updateEditedCard(cardId: string, field: 'first' | 'english', value: string) {
     setEditingCards(existing => existing.map(card => card.id === cardId ? { ...card, [field]: value } : card));
   }
 
@@ -199,17 +249,17 @@ function App() {
   }
 
   function saveEditedCards() {
-    if (!activeSet || editingCards.some(card => !card.german.trim() || !card.english.trim())) return;
+    if (!activeSet || editingCards.some(card => !card.first.trim() || !card.english.trim())) return;
 
     const setId = activeSet.id;
     const originalCards = activeSet.cards;
     const changedIds = new Set(editingCards.filter(card => {
       const original = originalCards.find(existing => existing.id === card.id);
-      return original && (original.german !== card.german.trim() || original.english !== card.english.trim());
+      return original && (original.first !== card.first.trim() || original.english !== card.english.trim());
     }).map(card => card.id));
     const updatedCards = editingCards.map(card => ({
       ...card,
-      german: card.german.trim(),
+      first: card.first.trim(),
       english: card.english.trim(),
       status: changedIds.has(card.id) ? 'untested' as Status : card.status,
     }));
@@ -298,7 +348,7 @@ function App() {
   const starredCount = cards.filter(c => c.starred).length;
 
   const filteredCards = useMemo(() => cards.filter(card => {
-    const matchesSearch = `${card.german} ${card.english}`.toLowerCase().includes(search.toLowerCase());
+    const matchesSearch = `${card.first} ${card.english}`.toLowerCase().includes(search.toLowerCase());
     const matchesStatus = statusFilter === 'all' || card.status === statusFilter;
     return matchesSearch && matchesStatus;
   }), [cards, search, statusFilter]);
@@ -330,17 +380,17 @@ function App() {
 
     {screen === 'library' && <main className="main-content">
       <header className="page-header">
-        <div><p className="eyebrow">German • English</p><h1>Flashcard Library</h1></div>
+        <div><p className="eyebrow">{languageNames[activeSet?.firstLanguage || 'de']} • English</p><h1>Flashcard Library</h1></div>
         <div className="header-actions">
-          <button className="btn secondary" onClick={() => { setSetName('Untitled set'); setModal('import'); setPendingImportText(''); setImportLimitNotice(''); }}><FolderOpen size={17}/> Import file</button>
-          <button className="btn primary" onClick={() => { setSetName('Untitled set'); setModal('manual'); }}><Plus size={18}/> Add set</button>
+          <button className="btn secondary" onClick={() => { setSetName('Untitled set'); setNewSetLanguage(activeSet?.firstLanguage || 'de'); setModal('import'); setPendingImportText(''); setImportLimitNotice(''); }}><FolderOpen size={17}/> Import file</button>
+          <button className="btn primary" onClick={() => { setSetName('Untitled set'); setNewSetLanguage(activeSet?.firstLanguage || 'de'); setModal('manual'); }}><Plus size={18}/> Add set</button>
         </div>
       </header>
 
       <section className="set-selector">
         <div className="set-tabs" role="list" aria-label="Flashcard sets">
           {sets.map(set => <button key={set.id} className={set.id === activeSet?.id ? 'set-tab active' : 'set-tab'} onClick={() => { setActiveSetId(set.id); setSubsetOnly(false); setSearch(''); setStatusFilter('all'); }}>
-            <strong>{set.name}</strong><span>{set.cards.length} / 100 cards</span>
+            <strong>{set.name}</strong><span>{languageNames[set.firstLanguage]} • {set.cards.length} / 100 cards</span>
           </button>)}
         </div>
         <button className="edit-set-button" onClick={openCardEditor}>Edit cards</button>
@@ -376,11 +426,11 @@ function App() {
           <button className="btn study-button" disabled={subsetOnly ? !starredCount : !cards.length} onClick={() => setScreen('quiz')}>Start study <ChevronRight size={17}/></button>
         </div>
 
-        <div className="table-head"><span>German</span><span>English</span><span>Status</span><span></span></div>
+        <div className="table-head"><span>{languageNames[activeSet?.firstLanguage || 'de']}</span><span>English</span><span>Status</span><span></span></div>
         <div className="card-list">
           {filteredCards.filter(card => !subsetOnly || card.starred).map(card => <div className="card-row" key={card.id}>
             <button className={card.starred ? 'star-button starred' : 'star-button'} onClick={() => setSets(sets.map(s => s.id === activeSetId ? { ...s, cards: s.cards.map(c => c.id === card.id ? {...c, starred: !c.starred} : c) } : s))} aria-label="Toggle starred"><Star size={18} fill={card.starred ? 'currentColor' : 'none'}/></button>
-            <strong>{card.german}</strong><span>{card.english}</span>
+            <strong>{card.first}</strong><span>{card.english}</span>
             <select value={card.status} onChange={e => updateCardStatus(card.id, e.target.value as Status)} className={`status-select ${card.status}`}>
               <option value="untested">Untested</option><option value="progress">In progress</option><option value="mastered">Mastered</option>
             </select>
@@ -390,7 +440,7 @@ function App() {
       </section>
     </main>}
 
-    {screen === 'quiz' && <Quiz cards={subsetOnly ? cards.filter(c => c.starred) : cards} setProgress={setProgress} wordProgress={wordProgress} direction={activeUser?.lastDirection || 'en-de'} onDirectionChange={direction => {
+    {screen === 'quiz' && activeSet && <Quiz cards={subsetOnly ? cards.filter(c => c.starred) : cards} firstLanguage={activeSet.firstLanguage} setProgress={setProgress} wordProgress={wordProgress} direction={activeUser?.lastDirection || 'en-de'} onDirectionChange={direction => {
       if (!activeUser) return;
       setUsers(existing => existing.map(user => user.id === activeUser.id ? { ...user, lastDirection: direction } : user));
     }} onBack={() => setScreen('library')} onUpdate={recordAnswer}/>}
@@ -421,10 +471,10 @@ function App() {
                 <button className="btn secondary" onClick={addEditedCard} disabled={editingCards.length >= 100}><Plus size={16}/> Add card</button>
                 <span>{editingCards.length} / 100 cards</span>
               </div>
-              <div className="card-editor-columns"><span>German</span><span>English</span><span></span></div>
+              <div className="card-editor-columns"><span>{languageNames[activeSet?.firstLanguage || 'de']}</span><span>English</span><span></span></div>
               <div className="card-editor-list">
                 {editingCards.map((card, index) => <div className="card-editor-row" key={card.id}>
-                  <input aria-label={`German word for card ${index + 1}`} value={card.german} onChange={e => updateEditedCard(card.id, 'german', e.target.value)} placeholder="German"/>
+                  <input aria-label={`${languageNames[activeSet?.firstLanguage || 'de']} word for card ${index + 1}`} value={card.first} onChange={e => updateEditedCard(card.id, 'first', e.target.value)} placeholder={languageNames[activeSet?.firstLanguage || 'de']}/>
                   <input aria-label={`English translation for card ${index + 1}`} value={card.english} onChange={e => updateEditedCard(card.id, 'english', e.target.value)} placeholder="English"/>
                   <button className="remove-card-button" onClick={() => removeEditedCard(card.id)} aria-label={`Remove card ${index + 1}`}><X size={17}/></button>
                 </div>)}
@@ -432,7 +482,7 @@ function App() {
               </div>
               <div className="card-editor-footer">
                 <button className="btn secondary" onClick={() => setModal(null)}>Cancel</button>
-                <button className="btn primary" onClick={saveEditedCards} disabled={editingCards.some(card => !card.german.trim() || !card.english.trim())}>Save changes</button>
+                <button className="btn primary" onClick={saveEditedCards} disabled={editingCards.some(card => !card.first.trim() || !card.english.trim())}>Save changes</button>
               </div>
             </>
           ) : modal === 'manual' ? (
@@ -441,22 +491,30 @@ function App() {
               <h2>Add a flashcard set</h2>
               <label className="field-label" htmlFor="set-name">Set name</label>
               <input id="set-name" className="name-input" value={setName} onChange={e => setSetName(e.target.value)} placeholder="Untitled set" maxLength={80}/>
-              <p className="modal-help">Enter one card per line: <b>German_word_English word</b>. Maximum 100 cards.</p>
-              <textarea value={manualText} onChange={e => setManualText(e.target.value)} placeholder={'das Haus_house\ngehen_to go; to walk'} maxLength={12000}/>
+              <label className="field-label" htmlFor="set-language">Language pair</label>
+              <select id="set-language" className="name-input" value={newSetLanguage} onChange={e => setNewSetLanguage(e.target.value as LanguageCode)}>
+                <option value="de">German • English</option><option value="mi">Te Reo Māori • English</option>
+              </select>
+              <p className="modal-help">Enter one card per line: <b>{newSetLanguage === 'de' ? 'German' : 'Māori'}_English</b>. Maximum 100 cards.</p>
+              <textarea value={manualText} onChange={e => setManualText(e.target.value)} placeholder={newSetLanguage === 'de' ? 'das Haus_house\ngehen_to go; to walk' : 'āhua_appearance; form\naroha_love; compassion'} maxLength={12000}/>
               {parseLines(manualText).length > 100 && <p className="import-notice">Only the first 100 valid cards will be added.</p>}
-              <button className="btn primary full" disabled={!manualText.trim() || !parseLines(manualText).length} onClick={() => createSet(manualText, setName)}>Add to library</button>
+              <button className="btn primary full" disabled={!manualText.trim() || !parseLines(manualText).length} onClick={() => createSet(manualText, setName, newSetLanguage)}>Add to library</button>
             </>
           ) : (
             <>
               <p className="eyebrow">Load a list</p>
               <h2>Import a text file</h2>
-              <label className="drop-zone"><FolderOpen size={28}/><strong>Choose a .txt file</strong><span>Cards should use German_English format</span><input type="file" accept=".txt,text/plain" onChange={e => handleFile(e.target.files?.[0])}/></label>
+              <label className="field-label" htmlFor="import-language">Language pair</label>
+              <select id="import-language" className="name-input" value={newSetLanguage} onChange={e => setNewSetLanguage(e.target.value as LanguageCode)}>
+                <option value="de">German • English</option><option value="mi">Te Reo Māori • English</option>
+              </select>
+              <label className="drop-zone"><FolderOpen size={28}/><strong>Choose a .txt file</strong><span>Cards should use {newSetLanguage === 'de' ? 'German' : 'Māori'}_English format</span><input type="file" accept=".txt,text/plain" onChange={e => handleFile(e.target.files?.[0])}/></label>
               {pendingImportText && (
                 <div className="import-preview">
                   <label className="field-label" htmlFor="import-name">Set name</label>
                   <input id="import-name" className="name-input" value={setName} onChange={e => setSetName(e.target.value)} placeholder="Flashcard set name" maxLength={80}/>
                   <p>Ready to import <strong>{Math.min(parseLines(pendingImportText).length, 100)}</strong> cards.</p>
-                  <button className="btn primary full" onClick={() => createSet(pendingImportText, setName)}>Confirm import</button>
+                  <button className="btn primary full" onClick={() => createSet(pendingImportText, setName, newSetLanguage)}>Confirm import</button>
                 </div>
               )}
               {importLimitNotice && <p className="import-notice">{importLimitNotice}</p>}
@@ -468,7 +526,7 @@ function App() {
   </div>;
 }
 
-function Quiz({ cards, setProgress, wordProgress, direction, onDirectionChange, onBack, onUpdate }: { cards: Card[]; setProgress: SetProgress; wordProgress: Record<string, WordProgress>; direction: Direction; onDirectionChange: (direction: Direction) => void; onBack: () => void; onUpdate: (cardId: string, mode: 'choice' | 'type', correct: boolean) => void }) {
+function Quiz({ cards, firstLanguage, setProgress, wordProgress, direction, onDirectionChange, onBack, onUpdate }: { cards: Card[]; firstLanguage: LanguageCode; setProgress: SetProgress; wordProgress: Record<string, WordProgress>; direction: Direction; onDirectionChange: (direction: Direction) => void; onBack: () => void; onUpdate: (cardId: string, mode: 'choice' | 'type', correct: boolean) => void }) {
   const [task, setTask] = useState<{ cardId: string; mode: 'choice' | 'type' } | null>(null);
   const [answer, setAnswer] = useState('');
   const [selectedChoice, setSelectedChoice] = useState('');
@@ -497,7 +555,7 @@ function Quiz({ cards, setProgress, wordProgress, direction, onDirectionChange, 
     const normalizedInput = normalize(input);
     return answerAlternatives(target).some(value => normalize(value) === normalizedInput);
   }
-  function speak(text: string, lang: 'de-DE' | 'en-US') {
+  function speak(text: string, lang: string) {
     if (!('speechSynthesis' in window)) return;
     window.speechSynthesis.cancel();
     const utterance = new SpeechSynthesisUtterance(text);
@@ -563,25 +621,32 @@ function Quiz({ cards, setProgress, wordProgress, direction, onDirectionChange, 
 
   useEffect(() => {
     if (!card) return;
-    const question = direction === 'de-en' ? card.german : card.english;
-    speak(question, direction === 'de-en' ? 'de-DE' : 'en-US');
-  }, [card?.id, direction]);
+    const question = direction === 'de-en' ? card.first : card.english;
+    speak(question, direction === 'de-en'
+      ? (firstLanguage === 'mi' ? 'mi-NZ' : 'de-DE')
+      : (firstLanguage === 'mi' ? 'en-NZ' : 'en-US'));
+  }, [card?.id, direction, firstLanguage]);
 
   useEffect(() => { if (setProgress.completed) setCompletedSet(true); }, [setProgress.completed]);
 
   if (!cards.length) return <main className="main-content quiz-content"><button className="back-button" onClick={onBack}><ChevronLeft size={18}/> Back to library</button><div className="empty-state large">No cards in this study set. Star some cards or switch to the whole list.</div></main>;
 
-  const question = direction === 'de-en' ? card.german : card.english;
-  const answerText = direction === 'de-en' ? card.english : card.german;
-  const questionLang: 'de-DE' | 'en-US' = direction === 'de-en' ? 'de-DE' : 'en-US';
-  const targetForChoices = direction === 'de-en' ? card.english : card.german;
+  const question = direction === 'de-en' ? card.first : card.english;
+  const answerText = direction === 'de-en' ? card.english : card.first;
+  const questionLang = direction === 'de-en'
+    ? (firstLanguage === 'mi' ? 'mi-NZ' : 'de-DE')
+    : (firstLanguage === 'mi' ? 'en-NZ' : 'en-US');
+  const answerLang = direction === 'de-en'
+    ? (firstLanguage === 'mi' ? 'en-NZ' : 'en-US')
+    : (firstLanguage === 'mi' ? 'mi-NZ' : 'de-DE');
+  const targetForChoices = direction === 'de-en' ? card.english : card.first;
   const correctChoices = answerAlternatives(targetForChoices);
   const history = wordProgress[card.id];
   const wasWrong = task?.mode === 'choice' ? history?.choiceIncorrect : history?.typeIncorrect;
-  const choicesSource = cards.map(candidate => `${candidate.id}\u0000${candidate.german}\u0000${candidate.english}`).join('\u0001');
+  const choicesSource = cards.map(candidate => `${candidate.id}\u0000${candidate.first}\u0000${candidate.english}`).join('\u0001');
 
   const choices = useMemo(() => {
-    const pool = cards.filter(candidate => candidate.id !== card.id).flatMap(candidate => answerAlternatives(direction === 'de-en' ? candidate.english : candidate.german));
+    const pool = cards.filter(candidate => candidate.id !== card.id).flatMap(candidate => answerAlternatives(direction === 'de-en' ? candidate.english : candidate.first));
     const uniquePool = [...new Set(pool)].filter(choice => !correctChoices.some(correct => normalize(correct) === normalize(choice)));
     const distractors = uniquePool.sort(() => Math.random() - 0.5).slice(0, 3);
     const correct = correctChoices[Math.floor(Math.random() * correctChoices.length)] || targetForChoices;
@@ -591,7 +656,7 @@ function Quiz({ cards, setProgress, wordProgress, direction, onDirectionChange, 
   function reveal(choice?: string) {
     if (!card || !task) return;
     const submitted = choice ?? answer;
-    const target = direction === 'de-en' ? card.english : card.german;
+    const target = direction === 'de-en' ? card.english : card.first;
     const correct = isCorrect(submitted, target);
     if (task.mode === 'choice') choiceAskedThisBatchRef.current.add(card.id);
     setAnswer(choice ?? answer);
@@ -603,7 +668,7 @@ function Quiz({ cards, setProgress, wordProgress, direction, onDirectionChange, 
       const alreadyQueued = retryQueueRef.current.some(item => item.cardId === card.id && item.mode === task.mode);
       if (!alreadyQueued) retryQueueRef.current.push({ cardId: card.id, mode: task.mode, delay: 3 });
     }
-    speak(target, direction === 'de-en' ? 'en-US' : 'de-DE');
+    speak(target, answerLang);
     autoAdvanceTimerRef.current = setTimeout(() => {
       autoAdvanceTimerRef.current = null;
       nextCardRef.current();
@@ -644,7 +709,7 @@ function Quiz({ cards, setProgress, wordProgress, direction, onDirectionChange, 
     if (autoAdvanceTimerRef.current) clearTimeout(autoAdvanceTimerRef.current);
   }, []);
 
-  function insertGermanCharacter(character: string) {
+  function insertLanguageCharacter(character: string) {
     const start = inputRef.current?.selectionStart ?? answer.length;
     const end = inputRef.current?.selectionEnd ?? start;
     const updated = `${answer.slice(0, start)}${character}${answer.slice(end)}`;
@@ -685,7 +750,7 @@ function Quiz({ cards, setProgress, wordProgress, direction, onDirectionChange, 
 
   return <main className="main-content quiz-content">
     <header className="quiz-header"><button className="back-button" onClick={onBack}><X size={18}/> Stop</button>
-      <div className="direction-toggle"><button className={direction === 'en-de' ? 'selected' : ''} onClick={() => changeDirection('en-de')}>English → German</button><button className={direction === 'de-en' ? 'selected' : ''} onClick={() => changeDirection('de-en')}>German → English</button></div>
+      <div className="direction-toggle"><button className={direction === 'en-de' ? 'selected' : ''} onClick={() => changeDirection('en-de')}>English → {languageNames[firstLanguage]}</button><button className={direction === 'de-en' ? 'selected' : ''} onClick={() => changeDirection('de-en')}>{languageNames[firstLanguage]} → English</button></div>
       <span className="card-counter">{batchCompleted + 1} / {batchSize}</span>
     </header>
     <div className="quiz-progress"><span style={{ width: `${progress}%` }} className="progress-bar"/><span className="progress-text">{batchCompleted} of {batchSize} cards completed</span></div>
@@ -702,11 +767,11 @@ function Quiz({ cards, setProgress, wordProgress, direction, onDirectionChange, 
       </div> : <>
         <label className="answer-label" htmlFor="answer">Your answer</label>
         <input key={`${task?.cardId}-${task?.mode}-${direction}`} autoFocus ref={inputRef} id="answer" className={revealed ? `answer-input ${feedback}` : 'answer-input'} value={answer} disabled={revealed} onChange={e => setAnswer(e.target.value)} placeholder="Type the translation..."/>
-        {direction === 'en-de' && <div className="german-keyboard" aria-label="German character keyboard">{['ä','ö','ü','ß','Ä','Ö','Ü','ẞ'].map(character => <button key={character} type="button" onClick={() => insertGermanCharacter(character)}>{character}</button>)}</div>}
+        {direction === 'en-de' && <div className="language-keyboard" aria-label={`${languageNames[firstLanguage]} character keyboard`}>{languageCharacters[firstLanguage].map(character => <button key={character} type="button" onClick={() => insertLanguageCharacter(character)}>{character}</button>)}</div>}
         {!revealed && <button className="btn primary type-check" onClick={() => reveal()}>Check answer</button>}
       </>}
 
-      {revealed && <div className={`answer-feedback ${feedback}`}><div><span>{feedback === 'correct' ? '✓ Correct' : 'Not quite — this word will return later'}</span><strong>{answerText}</strong></div><button className="sound-button" onClick={() => speak(answerText, direction === 'de-en' ? 'en-US' : 'de-DE')}><Volume2 size={22}/></button></div>}
+      {revealed && <div className={`answer-feedback ${feedback}`}><div><span>{feedback === 'correct' ? '✓ Correct' : 'Not quite — this word will return later'}</span><strong>{answerText}</strong></div><button className="sound-button" onClick={() => speak(answerText, answerLang)}><Volume2 size={22}/></button></div>}
       {revealed && <div className="quiz-actions single"><button className="btn primary check-button" onClick={nextCard}>Continue <ChevronRight size={18}/></button></div>}
     </section>
   </main>;
