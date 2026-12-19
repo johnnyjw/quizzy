@@ -36,3 +36,9 @@ Modify the code in the following way:
 Free text answers need to be exactly right.  This includes correct capitals and lower case, and articles such as der die and das.  However still retain the distinction that different test words can be present separated by commas and semicolons and only one word is required as an answer.  Also retain the convention that anything within a bracket is also not required.
 
 support german:english and new zealand maori:english
+
+Rename current Flashcard Library page the Home page.  Only display the four most recently used card sets in order of most recently used.  Create a separate page called Library where all flashcards can be seen, edited and selected.  These should be ordered from the most recently used first.  Display on each set how recently used.  Also with editing cards allow the name of the set to be changed.
+
+Make the current library page the home page.  On this page limit the number of sets displayed to 4.  Make the current home page the Library page and using the current format display all sets.
+
+Make starring and unstarring of items easier.  Add a button to allow starring of a whole subset, such as the in progress cards.  Also have a button to allow all cards to be unstarred at the same time.  Create a setting for each set within a user id to allow turning off of one of the language directions (english-> x or x->english).  Also allow in the editing mode for a whole set to be exported by copy paste as word and translation separated by underscore.

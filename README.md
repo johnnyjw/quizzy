@@ -5,7 +5,10 @@ JQuiz is a browser-based flashcard app built with React, TypeScript, and Vite. I
 ## Features
 
 - Create flashcard sets manually or import a `.txt` file (up to 100 cards per set). Edit existing cards, add new cards, or remove cards from a set.
+- The Home page lets you select from the four most recently used sets and manage their cards. The Library page displays every set in recency order.
 - Search cards, star vocabulary, and filter by learning status.
+- Star all in-progress cards at once, clear stars across a set, and choose enabled study directions per set and learner.
+- Export a set from its editor as copyable `word_translation` text.
 - Study the full set or only starred cards, in either direction for the set's language pair.
 - Practice with multiple-choice and text-entry questions. A word's text-entry question is unlocked only after its multiple-choice answer is correct, and both question types for the same word are kept in separate study sequences of up to seven questions. Incorrect or blank answers return later for another attempt.
 - Hear questions and answers using the browser's speech synthesis.

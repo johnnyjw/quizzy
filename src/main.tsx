@@ -1,19 +1,52 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { BookOpen, ChevronLeft, ChevronRight, CircleHelp, FolderOpen, Plus, Search, Star, Volume2, X } from 'lucide-react';
+import { BookOpen, ChevronLeft, ChevronRight, CircleHelp, Copy, FolderOpen, House, Plus, Search, Star, Volume2, X } from 'lucide-react';
 import './styles.css';
 
 type Status = 'untested' | 'progress' | 'mastered';
 type LanguageCode = 'de' | 'mi';
 type Card = { id: string; first: string; english: string; starred: boolean; status: Status };
-type FlashcardSet = { id: string; name: string; firstLanguage: LanguageCode; cards: Card[] };
+type FlashcardSet = { id: string; name: string; firstLanguage: LanguageCode; cards: Card[]; lastUsedAt?: number };
 type WordProgress = { status: Status; choiceCorrect: boolean; choiceIncorrect: boolean; typeCorrect: boolean; typeIncorrect: boolean };
 type SetProgress = { choiceDone: string[]; typeDone: string[]; completed: boolean };
 type Direction = 'de-en' | 'en-de';
-type JQuizUser = { id: string; name: string; lastDirection?: Direction; wordProgress: Record<string, Record<string, WordProgress>>; setProgress: Record<string, SetProgress> };
-type Screen = 'library' | 'quiz';
+type DirectionSettings = Record<Direction, boolean>;
+type JQuizUser = { id: string; name: string; lastDirection?: Direction; setDirections?: Record<string, Partial<DirectionSettings>>; wordProgress: Record<string, Record<string, WordProgress>>; setProgress: Record<string, SetProgress> };
+type Screen = 'home' | 'library' | 'quiz';
 
 const languageNames: Record<LanguageCode, string> = { de: 'German', mi: 'Te Reo Māori' };
+function getSetDirections(user: JQuizUser | undefined, setId: string): DirectionSettings {
+  const saved = user?.setDirections?.[setId];
+  const directions: DirectionSettings = {
+    'de-en': saved?.['de-en'] !== false,
+    'en-de': saved?.['en-de'] !== false,
+  };
+  return directions['de-en'] || directions['en-de']
+    ? directions
+    : { 'de-en': true, 'en-de': true };
+}
+
+function formatLastUsed(lastUsedAt?: number): string {
+  if (!lastUsedAt) return 'Not used yet';
+  const elapsed = Math.max(0, Date.now() - lastUsedAt);
+  const minutes = Math.floor(elapsed / 60_000);
+  if (minutes < 1) return 'Just now';
+  if (minutes < 60) return `${minutes} minute${minutes === 1 ? '' : 's'} ago`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours} hour${hours === 1 ? '' : 's'} ago`;
+  const days = Math.floor(hours / 24);
+  if (days === 1) return 'Yesterday';
+  if (days < 30) return `${days} days ago`;
+  const months = Math.floor(days / 30);
+  if (months < 12) return `${months} month${months === 1 ? '' : 's'} ago`;
+  const years = Math.floor(months / 12);
+  return `${years} year${years === 1 ? '' : 's'} ago`;
+}
+
+function sortSetsByRecentUse(sets: FlashcardSet[]): FlashcardSet[] {
+  return [...sets].sort((a, b) => (b.lastUsedAt || 0) - (a.lastUsedAt || 0));
+}
+
 const languageCharacters: Record<LanguageCode, string[]> = {
   de: ['ä', 'ö', 'ü', 'ß', 'Ä', 'Ö', 'Ü', 'ẞ'],
   mi: ['ā', 'ē', 'ī', 'ō', 'ū', 'Ā', 'Ē', 'Ī', 'Ō', 'Ū'],
@@ -52,6 +85,7 @@ function restoreSets(): FlashcardSet[] {
             name: stored.name,
             firstLanguage: stored.firstLanguage === 'mi' ? 'mi' : 'de',
             cards,
+            lastUsedAt: typeof stored.lastUsedAt === 'number' && Number.isFinite(stored.lastUsedAt) ? stored.lastUsedAt : undefined,
           }];
         });
         if (restored.length) return restored;
@@ -113,14 +147,18 @@ function parseLines(text: string): Card[] {
 
 function App() {
   const [sets, setSets] = useState<FlashcardSet[]>(restoreSets);
-  const [activeSetId, setActiveSetId] = useState(() => sets[0]?.id || '');
-  const [screen, setScreen] = useState<Screen>('library');
+  const [activeSetId, setActiveSetId] = useState(() => sortSetsByRecentUse(sets)[0]?.id || '');
+  const [screen, setScreen] = useState<Screen>('home');
+  const [studyReturnScreen, setStudyReturnScreen] = useState<'home' | 'library'>('home');
   const [subsetOnly, setSubsetOnly] = useState(false);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | Status>('all');
   const [modal, setModal] = useState<'manual' | 'import' | 'users' | 'edit' | null>(null);
   const [manualText, setManualText] = useState('');
   const [editingCards, setEditingCards] = useState<Card[]>([]);
+  const [editingSetName, setEditingSetName] = useState('');
+  const [editingDirections, setEditingDirections] = useState<DirectionSettings>({ 'de-en': true, 'en-de': true });
+  const [exportFeedback, setExportFeedback] = useState('');
   const [setName, setSetName] = useState('Untitled set');
   const [newSetLanguage, setNewSetLanguage] = useState<LanguageCode>('de');
   const [pendingImportText, setPendingImportText] = useState('');
@@ -135,7 +173,13 @@ function App() {
   const [newUserName, setNewUserName] = useState('');
 
   const activeSet = sets.find(set => set.id === activeSetId) || sets[0];
+  const recentSets = sortSetsByRecentUse(sets);
   const activeUser = users.find(user => user.id === activeUserId) || users[0];
+  const directionSettings = getSetDirections(activeUser, activeSet?.id || '');
+  const preferredDirection = activeUser?.lastDirection || 'en-de';
+  const activeDirection: Direction = directionSettings[preferredDirection]
+    ? preferredDirection
+    : directionSettings['en-de'] ? 'en-de' : 'de-en';
   const cards = (activeSet?.cards || []).map(card => {
     const word = activeUser?.wordProgress[activeSet?.id || '']?.[card.id];
     return word ? { ...card, status: word.status } : { ...card, status: 'untested' as Status };
@@ -158,6 +202,27 @@ function App() {
 
   function updateActiveCards(updater: (cards: Card[]) => Card[]) {
     setSets(existing => existing.map(set => set.id === activeSet?.id ? { ...set, cards: updater(set.cards) } : set));
+  }
+
+  function markSetUsed(setId: string) {
+    setSets(existing => existing.map(set => set.id === setId ? { ...set, lastUsedAt: Date.now() } : set));
+  }
+
+  function openSetInHome(setId: string) {
+    markSetUsed(setId);
+    setActiveSetId(setId);
+    setSubsetOnly(false);
+    setSearch('');
+    setStatusFilter('all');
+    setScreen('home');
+  }
+
+  function startStudyingSet(setId: string, studySubset = false) {
+    if (screen !== 'quiz') setStudyReturnScreen(screen);
+    markSetUsed(setId);
+    setActiveSetId(setId);
+    setSubsetOnly(studySubset);
+    setScreen('quiz');
   }
 
   function updateCardStatus(cardId: string, status: Status) {
@@ -212,12 +277,14 @@ function App() {
       name: name.trim() || 'Untitled set',
       firstLanguage,
       cards: trimmed,
+      lastUsedAt: Date.now(),
     };
     setSets(existing => [...existing, newSet]);
     setActiveSetId(newSet.id);
     setSubsetOnly(false);
     setStatusFilter('all');
     setModal(null);
+    setScreen('home');
     setManualText('');
     setPendingImportText('');
     setImportLimitNotice(parsed.length > 100 ? `Only the first 100 cards were added. This set has reached the 100-card limit.` : '');
@@ -225,7 +292,11 @@ function App() {
 
   function openCardEditor() {
     if (!activeSet) return;
+    markSetUsed(activeSet.id);
     setEditingCards(activeSet.cards.map(card => ({ ...card })));
+    setEditingSetName(activeSet.name);
+    setEditingDirections(getSetDirections(activeUser, activeSet.id));
+    setExportFeedback('');
     setModal('edit');
   }
 
@@ -248,6 +319,20 @@ function App() {
     setEditingCards(existing => existing.filter(card => card.id !== cardId));
   }
 
+  async function copyEditedSet() {
+    const text = editingCards.map(card => `${card.first.trim()}_${card.english.trim()}`).join('\n');
+    if (!text) {
+      setExportFeedback('Add a card before exporting.');
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(text);
+      setExportFeedback('Copied the set to the clipboard.');
+    } catch {
+      setExportFeedback('Clipboard access is unavailable. Select and copy the text below.');
+    }
+  }
+
   function saveEditedCards() {
     if (!activeSet || editingCards.some(card => !card.first.trim() || !card.english.trim())) return;
 
@@ -265,7 +350,7 @@ function App() {
     }));
     const retainedIds = new Set(updatedCards.map(card => card.id));
 
-    setSets(existing => existing.map(set => set.id === setId ? { ...set, cards: updatedCards } : set));
+    setSets(existing => existing.map(set => set.id === setId ? { ...set, name: editingSetName.trim(), cards: updatedCards } : set));
     setUsers(existing => existing.map(user => {
       const setWords = { ...(user.wordProgress[setId] || {}) };
       Object.keys(setWords).forEach(cardId => {
@@ -282,9 +367,20 @@ function App() {
         ...user,
         wordProgress: { ...user.wordProgress, [setId]: setWords },
         setProgress: { ...user.setProgress, [setId]: { choiceDone, typeDone, completed } },
+        ...(user.id === activeUser?.id
+          ? { setDirections: { ...user.setDirections, [setId]: editingDirections } }
+          : {}),
       };
     }));
     setModal(null);
+  }
+
+  function updateStarredCards(cardIds: string[], starred: boolean) {
+    if (!activeSet) return;
+    const selectedIds = new Set(cardIds);
+    setSets(existing => existing.map(set => set.id === activeSet.id
+      ? { ...set, cards: set.cards.map(card => selectedIds.has(card.id) ? { ...card, starred } : card) }
+      : set));
   }
 
   function handleFile(file?: File) {
@@ -305,7 +401,7 @@ function App() {
     if (sets.length <= 1) return;
     const remaining = sets.filter(set => set.id !== activeSet?.id);
     setSets(remaining);
-    setActiveSetId(remaining[0].id);
+    setActiveSetId(sortSetsByRecentUse(remaining)[0].id);
   }
 
   function createUser() {
@@ -352,6 +448,7 @@ function App() {
     const matchesStatus = statusFilter === 'all' || card.status === statusFilter;
     return matchesSearch && matchesStatus;
   }), [cards, search, statusFilter]);
+  const visibleCards = filteredCards.filter(card => !subsetOnly || card.starred);
 
   const counts = useMemo(() => ({
     untested: cards.filter(card => card.status === 'untested').length,
@@ -361,7 +458,7 @@ function App() {
 
   return <div className="app-shell">
     <aside className="sidebar">
-      <button className="brand" onClick={() => setScreen('library')} aria-label="JQuiz home">
+      <button className="brand" onClick={() => setScreen('home')} aria-label="JQuiz home">
         <span className="brand-mark">J</span><span>JQuiz</span>
       </button>
       <button className="user-button" onClick={() => setModal('users')}>
@@ -369,8 +466,9 @@ function App() {
         <span>{activeUser?.name || 'Select user'}</span>
       </button>
       <nav>
+        <button className={screen === 'home' ? 'nav-item active' : 'nav-item'} onClick={() => setScreen('home')}><House size={18}/> Home</button>
         <button className={screen === 'library' ? 'nav-item active' : 'nav-item'} onClick={() => setScreen('library')}><BookOpen size={18}/> Library</button>
-        <button className={screen === 'quiz' ? 'nav-item active' : 'nav-item'} onClick={() => setScreen('quiz')}><CircleHelp size={18}/> Study</button>
+        <button className={screen === 'quiz' ? 'nav-item active' : 'nav-item'} onClick={() => activeSet && startStudyingSet(activeSet.id, subsetOnly)}><CircleHelp size={18}/> Study</button>
       </nav>
       <div className="sidebar-bottom">
         <div className="progress-ring" style={{ '--progress': `${cards.length ? counts.mastered / cards.length * 360 : 0}deg` } as React.CSSProperties}><strong>{cards.length ? Math.round(counts.mastered / cards.length * 100) : 0}%</strong></div>
@@ -380,7 +478,31 @@ function App() {
 
     {screen === 'library' && <main className="main-content">
       <header className="page-header">
-        <div><p className="eyebrow">{languageNames[activeSet?.firstLanguage || 'de']} • English</p><h1>Flashcard Library</h1></div>
+        <div><p className="eyebrow">Your collection</p><h1>Library</h1></div>
+        <div className="header-actions">
+          <button className="btn secondary" onClick={() => { setSetName('Untitled set'); setNewSetLanguage(activeSet?.firstLanguage || 'de'); setModal('import'); setPendingImportText(''); setImportLimitNotice(''); }}><FolderOpen size={17}/> Import file</button>
+          <button className="btn primary" onClick={() => { setSetName('Untitled set'); setNewSetLanguage(activeSet?.firstLanguage || 'de'); setModal('manual'); }}><Plus size={18}/> Add set</button>
+        </div>
+      </header>
+      <section className="recent-section">
+        <div className="section-heading"><div><p className="eyebrow">Ordered by most recently used</p><h2>All flashcard sets</h2></div></div>
+        <div className="recent-sets-grid">
+          {recentSets.map((set, index) => <article className="recent-set-card" key={set.id}>
+            <div className="recent-set-top"><span className="recent-set-number">{String(index + 1).padStart(2, '0')}</span><span className="recent-set-used">Last used {formatLastUsed(set.lastUsedAt)}</span></div>
+            <h2>{set.name}</h2>
+            <p>{languageNames[set.firstLanguage]} • {set.cards.length} cards</p>
+            <div className="recent-set-actions">
+              <button className="btn secondary" onClick={() => openSetInHome(set.id)}>View cards</button>
+              <button className="btn primary" onClick={() => startStudyingSet(set.id)}>Study <ChevronRight size={16}/></button>
+            </div>
+          </article>)}
+        </div>
+      </section>
+    </main>}
+
+    {screen === 'home' && <main className="main-content">
+      <header className="page-header">
+        <div><p className="eyebrow">{languageNames[activeSet?.firstLanguage || 'de']} • English</p><h1>Home</h1></div>
         <div className="header-actions">
           <button className="btn secondary" onClick={() => { setSetName('Untitled set'); setNewSetLanguage(activeSet?.firstLanguage || 'de'); setModal('import'); setPendingImportText(''); setImportLimitNotice(''); }}><FolderOpen size={17}/> Import file</button>
           <button className="btn primary" onClick={() => { setSetName('Untitled set'); setNewSetLanguage(activeSet?.firstLanguage || 'de'); setModal('manual'); }}><Plus size={18}/> Add set</button>
@@ -389,11 +511,11 @@ function App() {
 
       <section className="set-selector">
         <div className="set-tabs" role="list" aria-label="Flashcard sets">
-          {sets.map(set => <button key={set.id} className={set.id === activeSet?.id ? 'set-tab active' : 'set-tab'} onClick={() => { setActiveSetId(set.id); setSubsetOnly(false); setSearch(''); setStatusFilter('all'); }}>
-            <strong>{set.name}</strong><span>{languageNames[set.firstLanguage]} • {set.cards.length} / 100 cards</span>
+          {recentSets.slice(0, 4).map(set => <button key={set.id} className={set.id === activeSet?.id ? 'set-tab active' : 'set-tab'} onClick={() => { markSetUsed(set.id); setActiveSetId(set.id); setSubsetOnly(false); setSearch(''); setStatusFilter('all'); }}>
+            <strong>{set.name}</strong><span>{languageNames[set.firstLanguage]} • {set.cards.length} / 100 cards</span><span className="set-tab-last-used">Last used: {formatLastUsed(set.lastUsedAt)}</span>
           </button>)}
         </div>
-        <button className="edit-set-button" onClick={openCardEditor}>Edit cards</button>
+        <button className="edit-set-button" onClick={openCardEditor}>Edit set</button>
         {sets.length > 1 && <button className="delete-set-button" onClick={deleteActiveSet}>Delete set</button>}
       </section>
 
@@ -419,31 +541,35 @@ function App() {
       <section className="library-panel">
         <div className="toolbar">
           <label className="search-box"><Search size={17}/><input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search cards..."/></label>
+          <div className="bulk-star-actions">
+            <button className="btn secondary" onClick={() => updateStarredCards(cards.filter(card => card.status === 'progress').map(card => card.id), true)} disabled={!counts.progress}>Star in progress ({counts.progress})</button>
+            <button className="btn secondary" onClick={() => updateStarredCards(cards.filter(card => card.starred).map(card => card.id), false)} disabled={!starredCount}>Unstar all ({starredCount})</button>
+          </div>
           <div className="study-toggle">
             <button className={!subsetOnly ? 'selected' : ''} onClick={() => setSubsetOnly(false)}>Whole list</button>
             <button className={subsetOnly ? 'selected' : ''} onClick={() => setSubsetOnly(true)} disabled={!starredCount}>Starred <span>{starredCount}</span></button>
           </div>
-          <button className="btn study-button" disabled={subsetOnly ? !starredCount : !cards.length} onClick={() => setScreen('quiz')}>Start study <ChevronRight size={17}/></button>
+          <button className="btn study-button" disabled={subsetOnly ? !starredCount : !cards.length} onClick={() => activeSet && startStudyingSet(activeSet.id, subsetOnly)}>Start study <ChevronRight size={17}/></button>
         </div>
 
         <div className="table-head"><span>{languageNames[activeSet?.firstLanguage || 'de']}</span><span>English</span><span>Status</span><span></span></div>
         <div className="card-list">
-          {filteredCards.filter(card => !subsetOnly || card.starred).map(card => <div className="card-row" key={card.id}>
+          {visibleCards.map(card => <div className="card-row" key={card.id}>
             <button className={card.starred ? 'star-button starred' : 'star-button'} onClick={() => setSets(sets.map(s => s.id === activeSetId ? { ...s, cards: s.cards.map(c => c.id === card.id ? {...c, starred: !c.starred} : c) } : s))} aria-label="Toggle starred"><Star size={18} fill={card.starred ? 'currentColor' : 'none'}/></button>
             <strong>{card.first}</strong><span>{card.english}</span>
             <select value={card.status} onChange={e => updateCardStatus(card.id, e.target.value as Status)} className={`status-select ${card.status}`}>
               <option value="untested">Untested</option><option value="progress">In progress</option><option value="mastered">Mastered</option>
             </select>
           </div>)}
-          {!filteredCards.length && <div className="empty-state">No flashcards match this view.</div>}
+          {!visibleCards.length && <div className="empty-state">No flashcards match this view.</div>}
         </div>
       </section>
     </main>}
 
-    {screen === 'quiz' && activeSet && <Quiz cards={subsetOnly ? cards.filter(c => c.starred) : cards} firstLanguage={activeSet.firstLanguage} setProgress={setProgress} wordProgress={wordProgress} direction={activeUser?.lastDirection || 'en-de'} onDirectionChange={direction => {
+    {screen === 'quiz' && activeSet && <Quiz cards={subsetOnly ? cards.filter(c => c.starred) : cards} firstLanguage={activeSet.firstLanguage} setProgress={setProgress} wordProgress={wordProgress} direction={activeDirection} enabledDirections={directionSettings} onDirectionChange={direction => {
       if (!activeUser) return;
       setUsers(existing => existing.map(user => user.id === activeUser.id ? { ...user, lastDirection: direction } : user));
-    }} onBack={() => setScreen('library')} onUpdate={recordAnswer}/>}
+    }} backLabel={studyReturnScreen === 'home' ? 'Home' : 'Library'} onBack={() => setScreen(studyReturnScreen)} onUpdate={recordAnswer}/>}
 
     {modal && (
       <div className="modal-backdrop" onMouseDown={e => { if (e.target === e.currentTarget) setModal(null); }}>
@@ -467,6 +593,28 @@ function App() {
               <p className="eyebrow">Manage flashcards</p>
               <h2>Edit cards</h2>
               <p className="modal-help">Edit terms, add new cards, or remove cards. Changing a term resets its learning progress.</p>
+              <label className="field-label" htmlFor="edit-set-name">Set name</label>
+              <input id="edit-set-name" className="name-input" value={editingSetName} onChange={e => setEditingSetName(e.target.value)} placeholder="Flashcard set name" maxLength={80}/>
+              <fieldset className="direction-settings">
+                <legend>Study directions for {activeUser?.name || 'this user'}</legend>
+                <label><input type="checkbox" checked={editingDirections['en-de']} disabled={!editingDirections['de-en']} onChange={e => {
+                  const enabled = e.currentTarget.checked;
+                  setEditingDirections(existing => ({ ...existing, 'en-de': enabled }));
+                }}/> English → {languageNames[activeSet?.firstLanguage || 'de']}</label>
+                <label><input type="checkbox" checked={editingDirections['de-en']} disabled={!editingDirections['en-de']} onChange={e => {
+                  const enabled = e.currentTarget.checked;
+                  setEditingDirections(existing => ({ ...existing, 'de-en': enabled }));
+                }}/> {languageNames[activeSet?.firstLanguage || 'de']} → English</label>
+                <span>At least one direction must remain enabled.</span>
+              </fieldset>
+              <div className="set-export">
+                <label className="field-label" htmlFor="set-export-text">Copy set as text</label>
+                <div className="export-actions">
+                  <button className="btn secondary" onClick={() => { void copyEditedSet(); }} disabled={!editingCards.length}><Copy size={16}/> Copy export</button>
+                  {exportFeedback && <span role="status">{exportFeedback}</span>}
+                </div>
+                <textarea id="set-export-text" className="export-textarea" value={editingCards.map(card => `${card.first.trim()}_${card.english.trim()}`).join('\n')} readOnly onFocus={e => e.currentTarget.select()} aria-label="Set export text"/>
+              </div>
               <div className="card-editor-toolbar">
                 <button className="btn secondary" onClick={addEditedCard} disabled={editingCards.length >= 100}><Plus size={16}/> Add card</button>
                 <span>{editingCards.length} / 100 cards</span>
@@ -482,7 +630,7 @@ function App() {
               </div>
               <div className="card-editor-footer">
                 <button className="btn secondary" onClick={() => setModal(null)}>Cancel</button>
-                <button className="btn primary" onClick={saveEditedCards} disabled={editingCards.some(card => !card.first.trim() || !card.english.trim())}>Save changes</button>
+                <button className="btn primary" onClick={saveEditedCards} disabled={!editingSetName.trim() || editingCards.some(card => !card.first.trim() || !card.english.trim())}>Save changes</button>
               </div>
             </>
           ) : modal === 'manual' ? (
@@ -526,7 +674,7 @@ function App() {
   </div>;
 }
 
-function Quiz({ cards, firstLanguage, setProgress, wordProgress, direction, onDirectionChange, onBack, onUpdate }: { cards: Card[]; firstLanguage: LanguageCode; setProgress: SetProgress; wordProgress: Record<string, WordProgress>; direction: Direction; onDirectionChange: (direction: Direction) => void; onBack: () => void; onUpdate: (cardId: string, mode: 'choice' | 'type', correct: boolean) => void }) {
+function Quiz({ cards, firstLanguage, setProgress, wordProgress, direction, enabledDirections, onDirectionChange, backLabel, onBack, onUpdate }: { cards: Card[]; firstLanguage: LanguageCode; setProgress: SetProgress; wordProgress: Record<string, WordProgress>; direction: Direction; enabledDirections: DirectionSettings; onDirectionChange: (direction: Direction) => void; backLabel: 'Home' | 'Library'; onBack: () => void; onUpdate: (cardId: string, mode: 'choice' | 'type', correct: boolean) => void }) {
   const [task, setTask] = useState<{ cardId: string; mode: 'choice' | 'type' } | null>(null);
   const [answer, setAnswer] = useState('');
   const [selectedChoice, setSelectedChoice] = useState('');
@@ -629,7 +777,7 @@ function Quiz({ cards, firstLanguage, setProgress, wordProgress, direction, onDi
 
   useEffect(() => { if (setProgress.completed) setCompletedSet(true); }, [setProgress.completed]);
 
-  if (!cards.length) return <main className="main-content quiz-content"><button className="back-button" onClick={onBack}><ChevronLeft size={18}/> Back to library</button><div className="empty-state large">No cards in this study set. Star some cards or switch to the whole list.</div></main>;
+  if (!cards.length) return <main className="main-content quiz-content"><button className="back-button" onClick={onBack}><ChevronLeft size={18}/> Back to {backLabel}</button><div className="empty-state large">No cards in this study set. Star some cards or switch to the whole list.</div></main>;
 
   const question = direction === 'de-en' ? card.first : card.english;
   const answerText = direction === 'de-en' ? card.english : card.first;
@@ -739,18 +887,21 @@ function Quiz({ cards, firstLanguage, setProgress, wordProgress, direction, onDi
   }, [paused, revealed, task?.mode, answer, choices]);
 
   if (completedSet || setProgress.completed) return <main className="main-content quiz-content">
-    <header className="quiz-header"><button className="back-button" onClick={onBack}><ChevronLeft size={18}/> Library</button></header>
-    <section className="pause-card"><p className="eyebrow">Set complete</p><h1>Well done!</h1><p>You have correctly completed both multichoice and text entry for every card in this set.</p><button className="btn primary" onClick={onBack}>Return to library</button></section>
+    <header className="quiz-header"><button className="back-button" onClick={onBack}><ChevronLeft size={18}/> {backLabel}</button></header>
+    <section className="pause-card"><p className="eyebrow">Set complete</p><h1>Well done!</h1><p>You have correctly completed both multichoice and text entry for every card in this set.</p><button className="btn primary" onClick={onBack}>Return to {backLabel}</button></section>
   </main>;
 
   if (paused) return <main className="main-content quiz-content">
-    <header className="quiz-header"><button className="back-button" onClick={onBack}><ChevronLeft size={18}/> Library</button></header>
+    <header className="quiz-header"><button className="back-button" onClick={onBack}><ChevronLeft size={18}/> {backLabel}</button></header>
     <section className="pause-card"><p className="eyebrow">Learning break</p><h1>{batchSize}-card sequence complete</h1><p>Would you like to continue learning or stop for now?</p><div className="pause-actions"><button className="btn secondary" onClick={onBack}>Stop</button><button className="btn primary" onClick={continueLearning}>Continue <ChevronRight size={18}/></button></div></section>
   </main>;
 
   return <main className="main-content quiz-content">
     <header className="quiz-header"><button className="back-button" onClick={onBack}><X size={18}/> Stop</button>
-      <div className="direction-toggle"><button className={direction === 'en-de' ? 'selected' : ''} onClick={() => changeDirection('en-de')}>English → {languageNames[firstLanguage]}</button><button className={direction === 'de-en' ? 'selected' : ''} onClick={() => changeDirection('de-en')}>{languageNames[firstLanguage]} → English</button></div>
+      <div className="direction-toggle">
+        {enabledDirections['en-de'] && <button className={direction === 'en-de' ? 'selected' : ''} onClick={() => changeDirection('en-de')}>English → {languageNames[firstLanguage]}</button>}
+        {enabledDirections['de-en'] && <button className={direction === 'de-en' ? 'selected' : ''} onClick={() => changeDirection('de-en')}>{languageNames[firstLanguage]} → English</button>}
+      </div>
       <span className="card-counter">{batchCompleted + 1} / {batchSize}</span>
     </header>
     <div className="quiz-progress"><span style={{ width: `${progress}%` }} className="progress-bar"/><span className="progress-text">{batchCompleted} of {batchSize} cards completed</span></div>
